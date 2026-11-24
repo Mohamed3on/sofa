@@ -57,6 +57,7 @@ class App : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        if (getProcessName() != packageName) return // Unmute's own process needs none of this
         graph = AppGraph(this)
         graph.scope.launch {
             graph.sync.loadCached()

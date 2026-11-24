@@ -1,0 +1,74 @@
+package com.mohamed3on.iptv.system
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
+import androidx.core.content.ContextCompat
+
+/**
+ * Volume up on a soundbar muted from elsewhere (Alexa on a Sonos) only steps its volume over HDMI-CEC and leaves it
+ * muted. The TV takes the volume keys itself, so what an app sees is the bar reporting a higher volume while the music
+ * stream mirrors its mute: then this unmutes the bar as the remote's Mute does, once the bar has settled. A Beam sent
+ * Mute right behind the volume step unmutes, then mutes again as it finishes the step (CEC 7A:14 then 7A:94).
+ * It runs in its own small process from boot, so it works over SmartTube and the launcher too, not only over Sofa.
+ */
+class Unmute : Service() {
+    private val audio by lazy { getSystemService(AudioManager::class.java) }
+    private val main = Handler(Looper.getMainLooper())
+    private val toggle = Runnable {
+        if (audio.isStreamMute(AudioManager.STREAM_MUSIC)) audio.adjustSuggestedStreamVolume(AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI)
+    }
+    // The bar's last reported volume (0 if muted now): muting sends a broadcast whose own previous value is lower, so that reads as a rise.
+    private var heard = 0
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) != AudioManager.STREAM_MUSIC) return
+            val volume = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", 0)
+            val up = volume > heard
+            heard = volume
+            if (!up || !audio.isStreamMute(AudioManager.STREAM_MUSIC)) return
+            // From the last of a run of presses, so a held key toggles once.
+            main.removeCallbacks(toggle)
+            main.postDelayed(toggle, 500)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        val channel = NotificationChannel("unmute", "Volume up unmutes", NotificationManager.IMPORTANCE_MIN)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        val note = Notification.Builder(this, channel.id).setSmallIcon(android.R.drawable.ic_lock_silent_mode_off).build()
+        startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        heard = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+        ContextCompat.registerReceiver(this, receiver, IntentFilter("android.media.VOLUME_CHANGED_ACTION"), ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    override fun onDestroy() {
+        unregisterReceiver(receiver)
+        main.removeCallbacks(toggle)
+        super.onDestroy()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
+    override fun onBind(intent: Intent?) = null
+
+    /** Starts it at boot and after an update (which stops it); the app starts it too, so a fresh install needs no reboot. */
+    class Boot : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = start(context)
+    }
+
+    companion object {
+        fun start(context: Context) {
+            context.startForegroundService(Intent(context, Unmute::class.java))
+        }
+    }
+}
