@@ -122,7 +122,7 @@ class StateSync(
             }
         }.getOrDefault(theirs)
 
-        private const val RESUME_CAP = 50
+        private const val RESUME_CAP = 1000
         private const val SEARCH_CAP = 8
     }
 }

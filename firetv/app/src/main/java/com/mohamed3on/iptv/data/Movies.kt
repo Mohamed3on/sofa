@@ -383,7 +383,7 @@ class ResumeStore(private val store: KeyValueStore, private val key: String, pri
     }
 
     private companion object {
-        const val CAP = 50
+        const val CAP = 1000
     }
 }
 
