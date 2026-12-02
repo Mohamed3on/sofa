@@ -159,7 +159,7 @@ export function guideDescr(title: string, raw: string): string {
  * ago are dropped. With [crests], a crests table gives each such match title's two crests
  * (home, away, either null), for the app's match rows, and its teams' keys (/api/app/matches files
  * live scores under "home_key|away_key") and short names; an app before it never reads the table,
- * and one before the keys reads only the first three columns. [values] (team key → squad value, € millions) is the
+ * and one before the keys reads only the first three columns. [values] (team key → worth: squad value plus a standout bonus, € millions) is the
  * team_values table Live now ranks matches by; an app before it never reads it.
  */
 // Broadcasters' superscript tags ("ᴸᶦᵛᵉ") are letters too, never a team.

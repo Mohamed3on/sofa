@@ -1,5 +1,5 @@
 // What each side of a match is worth: Transfermarkt's squad values for the 100 richest clubs, every top-five-league club
-// and the national teams, from SquadStat (/api/squad-values). The app ranks Live now by them. They change about weekly: kept on disk and read again every 3 days; a failed read keeps the last.
+// and the national teams, from SquadStat (/api/squad-values), plus a bonus for a standout club. The app ranks Live now by them. They change about weekly: kept on disk and read again every 3 days; a failed read keeps the last.
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { crestKey, espnTeamKey } from './crests.js'
@@ -11,11 +11,13 @@ const MAX_AGE_MS = 3 * 864e5
 const SOURCE = 'https://squadstat.com/api/squad-values'
 const file = () => process.env.SQUAD_VALUES_FILE ?? fileURLToPath(new URL('../.cache/squad-values.json', import.meta.url))
 
-interface Squad { name: string; value: number }
-/** Club and national team names → squad value in € millions. */
+/** [standouts]: the club's appearances on SquadStat's /form (each lead it holds) and as its league's biggest over- or underperformer. */
+interface Squad { name: string; value: number; standouts?: number }
+/** What each standout appearance adds to a club's worth, € millions. */
+const STANDOUT_MILLIONS = 150
+/** Club and national team names → worth in € millions: squad value, plus [STANDOUT_MILLIONS] a standout appearance. */
 let kept: { at: number; clubs: Record<string, number>; nations: Record<string, number> } | null = null
 let loading: Promise<void> | null = null
-
 
 /**
  * ESPN's key for a Transfermarkt name that isn't ESPN's own: its longest run of words ESPN knows, leftmost first, years
@@ -31,7 +33,7 @@ export function looseKey(name: string): string | null {
 }
 
 /**
- * Squad values (€ millions) by the app's team key (ESPN's, as the guide's crests table has it). Names ESPN knows as
+ * Worth (€ millions) by the app's team key (ESPN's, as the guide's crests table has it). Names ESPN knows as
  * they are claim their keys first, so a loose club match never takes a key from the team it names ("… Barcelona").
  * National teams match by name only ([espnTeamKey] knows them in every language): "Papua New Guinea" is no Guinea.
  */
@@ -55,7 +57,7 @@ export function teamValues(): Record<string, number> {
 async function load() {
   try {
     const { clubs, nations } = await getJson<{ clubs?: Squad[]; nations?: Squad[] }>(SOURCE, { timeoutMs: 30_000, retries: 1, headers: { 'User-Agent': 'sofa' } })
-    const byName = (list: Squad[] = []) => Object.fromEntries(list.map((s) => [s.name, Math.round(s.value / 1e6)]))
+    const byName = (list: Squad[] = []) => Object.fromEntries(list.map((s) => [s.name, Math.round(s.value / 1e6) + (s.standouts ?? 0) * STANDOUT_MILLIONS]))
     const fresh = { at: Date.now(), clubs: byName(clubs), nations: byName(nations) }
     if (Object.keys(fresh.clubs).length < 50) throw new Error(`only ${Object.keys(fresh.clubs).length} clubs`)
     kept = fresh
