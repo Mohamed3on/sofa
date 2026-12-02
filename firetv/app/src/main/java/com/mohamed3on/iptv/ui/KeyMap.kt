@@ -93,9 +93,9 @@ fun keyAction(key: RemoteKey, screen: PlayerKeys, feed: Feed): KeyAction {
         RemoteKey.Left -> KeyAction.OpenOverlay(current, groups = true)
         RemoteKey.Right -> KeyAction.OpenRecent
         RemoteKey.FastForward, RemoteKey.Rewind -> KeyAction.LiveZap(down = key == RemoteKey.FastForward)
-        // CH+ is the next channel, as Down is.
+        // CH+ is the channel above, as Up is; CH− the one below.
         RemoteKey.Up, RemoteKey.Down, RemoteKey.ChannelUp, RemoteKey.ChannelDown -> {
-            val down = key == RemoteKey.Down || key == RemoteKey.ChannelUp
+            val down = key == RemoteKey.Down || key == RemoteKey.ChannelDown
             val inGroup = feed.zapNeighbour(current, down)
             when {
                 screen.context == null -> inGroup?.let { KeyAction.Zap(it, down) } ?: KeyAction.Ignore
