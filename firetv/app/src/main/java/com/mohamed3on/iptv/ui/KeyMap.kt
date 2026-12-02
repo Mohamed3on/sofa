@@ -9,7 +9,7 @@ import com.mohamed3on.iptv.data.Watched
 import com.mohamed3on.iptv.data.resolve
 
 /** The remote keys the full-screen player answers to (R10). */
-enum class RemoteKey { Up, Down, Left, Right, Ok, Menu, Back, FastForward, Rewind, PlayPause }
+enum class RemoteKey { Up, Down, Left, Right, Ok, Menu, Back, FastForward, Rewind, PlayPause, ChannelUp, ChannelDown }
 
 fun remoteKey(keyCode: Int): RemoteKey? = when (keyCode) {
     KeyEvent.KEYCODE_DPAD_UP -> RemoteKey.Up
@@ -23,6 +23,8 @@ fun remoteKey(keyCode: Int): RemoteKey? = when (keyCode) {
     KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> RemoteKey.FastForward
     KeyEvent.KEYCODE_MEDIA_REWIND -> RemoteKey.Rewind
     KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> RemoteKey.PlayPause
+    KeyEvent.KEYCODE_CHANNEL_UP -> RemoteKey.ChannelUp
+    KeyEvent.KEYCODE_CHANNEL_DOWN -> RemoteKey.ChannelDown
     else -> null
 }
 
@@ -55,8 +57,8 @@ sealed interface KeyAction {
     /** The banner with the stream's numbers and health, until Back (or OK, which goes on to the list). */
     data object ShowInfo : KeyAction
     data object HideInfo : KeyAction
-    /** The next (or previous) match in Live now, which becomes the zap context. */
-    data class LiveZap(val down: Boolean) : KeyAction
+    /** The next (or previous) match in Live now, which becomes the zap context; [orElse] in the channel's group when nothing is on. */
+    data class LiveZap(val down: Boolean, val orElse: Channel? = null) : KeyAction
     /** Up/Down in a Live now zap context, read against Live now as it is at the press ([zapStep]); [orElse] in the channel's group when Live now has nowhere to go. */
     data class LiveStep(val down: Boolean, val orElse: Channel?) : KeyAction
     /** Multi-view: moves the selection, and the sound, toward [key]. */
@@ -83,7 +85,7 @@ fun keyAction(key: RemoteKey, screen: PlayerKeys, feed: Feed): KeyAction {
     if (key == RemoteKey.Menu) return KeyAction.OpenPanel
     if (screen.multiView) return when (key) {
         RemoteKey.Ok, RemoteKey.Back -> KeyAction.Promote
-        RemoteKey.FastForward, RemoteKey.Rewind, RemoteKey.PlayPause -> KeyAction.Ignore
+        RemoteKey.FastForward, RemoteKey.Rewind, RemoteKey.PlayPause, RemoteKey.ChannelUp, RemoteKey.ChannelDown -> KeyAction.Ignore
         else -> KeyAction.MoveTile(key)
     }
     val current = screen.current ?: return KeyAction.Ignore
@@ -91,11 +93,16 @@ fun keyAction(key: RemoteKey, screen: PlayerKeys, feed: Feed): KeyAction {
         RemoteKey.Left -> KeyAction.OpenOverlay(current, groups = true)
         RemoteKey.Right -> KeyAction.OpenRecent
         RemoteKey.FastForward, RemoteKey.Rewind -> KeyAction.LiveZap(down = key == RemoteKey.FastForward)
-        RemoteKey.Up, RemoteKey.Down -> {
-            val down = key == RemoteKey.Down
+        // CH+ is the next channel, as Down is.
+        RemoteKey.Up, RemoteKey.Down, RemoteKey.ChannelUp, RemoteKey.ChannelDown -> {
+            val down = key == RemoteKey.Down || key == RemoteKey.ChannelUp
             val inGroup = feed.zapNeighbour(current, down)
-            if (screen.context != null) return KeyAction.LiveStep(down, inGroup)
-            inGroup?.let { KeyAction.Zap(it, down) } ?: KeyAction.Ignore
+            when {
+                screen.context == null -> inGroup?.let { KeyAction.Zap(it, down) } ?: KeyAction.Ignore
+                // Tuned from Live now: Up/Down step through the matches, CH+/CH− through the match's own channels.
+                key == RemoteKey.Up || key == RemoteKey.Down -> KeyAction.LiveZap(down, inGroup)
+                else -> KeyAction.LiveStep(down, inGroup)
+            }
         }
         // OK shows more each press: the info view, then the channel list.
         RemoteKey.Ok -> if (screen.info) KeyAction.OpenOverlay(current) else KeyAction.ShowInfo

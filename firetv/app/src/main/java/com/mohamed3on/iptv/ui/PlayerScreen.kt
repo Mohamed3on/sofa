@@ -179,7 +179,8 @@ fun videoSurface(context: Context) = SurfaceView(context).apply {
 /**
  * The full-screen player (R10, R14): the video, with chrome only when asked for. The channel
  * banner rises on launch and on every zap, and sinks back 4s later; OK opens the channel list (Left, on
- * its groups), Right the recent channels, and ⏩/⏪ step through Live now; a stream
+ * its groups), Right the recent channels, and ⏩/⏪ step through Live now (so do Up/Down on a channel tuned from it,
+ * while CH+/CH− go through its match's channels); a stream
  * that can't recover gets a card saying why. The remote follows [keyAction]; [session] is null
  * until the activity has started its player (the video surface is shown regardless). While
  * [tiles] has any, they replace the full-screen video (U11).
@@ -340,20 +341,21 @@ private fun PlayerChrome(
             KeyAction.HideInfo -> info = false
             KeyAction.OpenPanel -> layer = Layer.QuickPanel
             KeyAction.OpenRecent -> layer = Layer.Recent
+            // One press at a time, so a quick second press steps from where the first landed.
             is KeyAction.LiveZap -> scope.launch {
-                val live = currentLiveNow() ?: return@launch
-                val matches = live.context
-                val from = session.state.value.requested
-                // From another channel showing a match, the step is from that match's row.
-                val to = stepThrough(matches, from?.let { live.matchOf(it)?.tune } ?: from, action.down)
-                if (matches.isEmpty()) note = from?.identity to "No matches on right now"
-                if (to == null) {
-                    bannerKick++
-                    return@launch
+                zapLock.withLock {
+                    val live = currentLiveNow() ?: return@launch
+                    val matches = live.context
+                    val from = session.state.value.requested
+                    // From another channel showing a match, the step is from that match's row.
+                    val step = stepThrough(matches, from?.let { live.matchOf(it)?.tune } ?: from, action.down)
+                    if (matches.isEmpty()) note = from?.identity to "No matches on right now"
+                    // Nothing on in Live now any more: the channel's group, which Up/Down then follow.
+                    val to = step ?: action.orElse?.takeIf { matches.isEmpty() } ?: return@launch run { bannerKick++ }
+                    down = action.down
+                    zapContext = if (step != null) live.contextFor(to) else null
+                    session.zap(to, feed)
                 }
-                down = action.down
-                zapContext = live.contextFor(to)
-                session.zap(to, feed)
             }
             // One press at a time, so a quick second press steps from where the first landed.
             is KeyAction.LiveStep -> scope.launch {
