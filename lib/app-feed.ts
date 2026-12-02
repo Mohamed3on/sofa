@@ -159,7 +159,8 @@ export function guideDescr(title: string, raw: string): string {
  * ago are dropped. With [crests], a crests table gives each such match title's two crests
  * (home, away, either null), for the app's match rows, and its teams' keys (/api/app/matches files
  * live scores under "home_key|away_key") and short names; an app before it never reads the table,
- * and one before the keys reads only the first three columns.
+ * and one before the keys reads only the first three columns. [values] (team key → squad value, € millions) is the
+ * team_values table Live now ranks matches by; an app before it never reads it.
  */
 // Broadcasters' superscript tags ("ᴸᶦᵛᵉ") are letters too, never a team.
 const SUPERSCRIPT = /[ᴬ-ᶿ⁰-₟]+/g
@@ -251,7 +252,7 @@ export async function guideUpcoming(): Promise<Map<string, Map<string, number>>>
   }
 }
 
-export function buildAppGuide(channels: Channel[], xmltv: string, now = Date.now(), crests?: (title: string, onNow: boolean) => TitleMatch | null, fx?: Fixtures): Uint8Array {
+export function buildAppGuide(channels: Channel[], xmltv: string, now = Date.now(), crests?: (title: string, onNow: boolean) => TitleMatch | null, fx?: Fixtures, values: Record<string, number> = {}): Uint8Array {
   const db = new Database(':memory:')
   db.run(`CREATE TABLE programmes (tvg_id TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
     title TEXT NOT NULL, norm TEXT NOT NULL, descr TEXT NOT NULL, synthetic INTEGER NOT NULL, match INTEGER NOT NULL, comp TEXT)`)
@@ -279,6 +280,9 @@ export function buildAppGuide(channels: Channel[], xmltv: string, now = Date.now
     const f = c.isEventSlot && couldBeLiveMatch(c.name) ? slotFixture(fx, c.name, now / 1000) : undefined
     if (f && f !== 'stale') { const m = fixtureCrests(f); crest.run(c.name, m.home, m.away, m.homeKey, m.awayKey, m.homeName, m.awayName) }
   }
+  db.run('CREATE TABLE team_values (key TEXT PRIMARY KEY, value REAL NOT NULL)')
+  const value = db.prepare('INSERT INTO team_values VALUES (?, ?)')
+  db.transaction(() => { for (const [k, v] of Object.entries(values)) value.run(k, v) })()
   db.run('CREATE INDEX programmes_channel ON programmes (tvg_id, start)')
   db.run('CREATE INDEX programmes_start ON programmes (start)')
   const file = db.serialize()

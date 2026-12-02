@@ -110,7 +110,7 @@ const ALIASES: Record<string, string> = {
   inter: 'inter milan', internazionale: 'inter milan', milan: 'ac milan', barcellona: 'barcelona', nizza: 'nice', 'paris saint germain': 'paris sg', psg: 'paris sg',
   bayern: 'bayern munich', 'bayern munchen': 'bayern munich', 'bayern monaco': 'bayern munich', atletico: 'atletico madrid', 'atl madrid': 'atletico madrid',
   gladbach: 'borussia monchengladbach', monchengladbach: 'borussia monchengladbach', dortmund: 'borussia dortmund', 'bayer 04 leverkusen': 'bayer leverkusen',
-  '1899 hoffenheim': 'hoffenheim', athletic: 'athletic bilbao', celta: 'celta vigo', villareal: 'villarreal', havre: 'le havre', sporting: 'sporting cp', cray: 'cray wanderers',
+  '1899 hoffenheim': 'hoffenheim', koln: 'cologne', hamburger: 'hamburg', athletic: 'athletic bilbao', celta: 'celta vigo', villareal: 'villarreal', havre: 'le havre', sporting: 'sporting cp', cray: 'cray wanderers',
 }
 
 /** "Man Utd FC" → "manchester united": accents and club-form words gone, lower case, known short names expanded. */
@@ -197,6 +197,7 @@ const ESPN_NATION: Record<string, string> = {
   'republica checa': 'czechia', 'republica tcheca': 'czechia', 'repubblica ceca': 'czechia', 'tschechische republik': 'czechia', 'republique tcheque': 'czechia',
   holanda: 'netherlands', olanda: 'netherlands', hollande: 'netherlands', 'costa marfil': 'ivory coast', 'costa do marfim': 'ivory coast', 'costa d avorio': 'ivory coast', elfenbeinkuste: 'ivory coast',
   'd r congo': 'congo dr', 'r d congo': 'congo dr', 'republica del congo': 'congo', 'republic of congo': 'congo', 'republique du congo': 'congo',
+  'democratic republic of the congo': 'congo dr', 'republic of the congo': 'congo',
   'macedonia norte': 'north macedonia', macedonia: 'north macedonia', 'fyr macedonia': 'north macedonia',
 }
 let nations: Map<string, string> | undefined
