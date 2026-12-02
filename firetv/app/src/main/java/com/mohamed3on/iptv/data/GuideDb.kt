@@ -13,8 +13,9 @@ data class NowNext(val now: Programme?, val next: Programme?)
 /**
  * A live match's two crests as image URLs, home first; either may be missing. A guide from after live scores also names
  * both teams' short names ("Man Utd"), the match's [key] in [LiveScores.scores] and its 🏆 group [comp]; null in an older guide.
+ * [worth]: both squads' value in € millions (a team the server has no value for adds nothing), which ranks Live now.
  */
-data class Crests(val home: String?, val away: String?, val homeName: String? = null, val awayName: String? = null, val key: String? = null, val comp: String? = null)
+data class Crests(val home: String?, val away: String?, val homeName: String? = null, val awayName: String? = null, val key: String? = null, val comp: String? = null, val worth: Double = 0.0)
 
 /**
  * A guide entry on [tvgId] (a live match, or a search hit); [norm] is the server's search form of its
@@ -24,6 +25,11 @@ data class Airing(val tvgId: String, val norm: String, val programme: Programme,
 
 /** The cached guide (the server's SQLite file), opened read-only. */
 class GuideDb private constructor(private val db: SQLiteDatabase) : Closeable {
+    /** Each team's squad value in € millions by its key (the server's team_values table; none in a guide from before it). */
+    private val teamValues: Map<String, Double> = runCatching {
+        db.rawQuery("SELECT key, value FROM team_values", null).use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), c.getDouble(1)) } }
+    }.getOrDefault(emptyMap())
+
     /** Each 🏆 match title's crests (the server's crests table; none in a guide from before it), read once at open. */
     val crests: Map<String, Crests> = runCatching {
         db.rawQuery(
@@ -31,13 +37,15 @@ class GuideDb private constructor(private val db: SQLiteDatabase) : Closeable {
                 "(SELECT title, MIN(comp) AS comp FROM programmes WHERE comp IS NOT NULL GROUP BY title) p ON p.title = c.title",
             null,
         ).use { c ->
-            buildMap { while (c.moveToNext()) put(c.getString(0), Crests(c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5), c.getString(6))) }
+            buildMap { while (c.moveToNext()) put(c.getString(0), Crests(c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5), c.getString(6), worth(c.getString(5)))) }
         }
     }.recoverCatching {
         db.rawQuery("SELECT title, home, away FROM crests", null).use { c ->
             buildMap { while (c.moveToNext()) put(c.getString(0), Crests(c.getString(1), c.getString(2))) }
         }
     }.getOrDefault(emptyMap())
+
+    private fun worth(key: String?) = key?.split('|').orEmpty().sumOf { teamValues[it] ?: 0.0 }
 
     /** What airs on [tvgId] at [nowSec] (null in a gap) and what follows it. */
     fun nowNext(tvgId: String, nowSec: Long): NowNext = nowNextOf(programmes(tvgId, nowSec, limit = 2), nowSec)

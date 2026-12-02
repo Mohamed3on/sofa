@@ -407,6 +407,7 @@ fun ChannelOverlay(
     val playing by rememberUpdatedState(current)
     val scope = rememberCoroutineScope()
 
+    val scores = LocalScores.current
     // Worked out while the list is open (and at once on opening), not each minute under a film or the bare picture.
     val live by produceState<LiveNow?>(null, feed, guide, open) {
         if (!open) return@produceState
@@ -416,7 +417,7 @@ fun ChannelOverlay(
                 val airing = if (guide == null) emptyList() else runCatching { guide.airingMatches(now) }.getOrNull()
                 // With the guide's crests, as the player's Live now: one match titled in two languages that share no
                 // word ("Germany vs Netherlands", "Tyskland - Nederland") is then one row, not two.
-                airing?.let { feed.liveNow(it, guide?.crests.orEmpty()) }
+                airing?.let { feed.liveNow(it, guide?.crests.orEmpty(), now, scores.value) }
             } ?: return@collectLatest
         }
     }
@@ -519,7 +520,6 @@ fun ChannelOverlay(
     val films = memory.films
     // Live now's matches the scoreboards know (by programme title): each heads its channels. Changes only when that set does.
     val crests = LocalCrests.current
-    val scores = LocalScores.current
     val known by remember(live, crests) {
         derivedStateOf(structuralEqualityPolicy()) {
             live?.matches.orEmpty().mapNotNullTo(HashSet()) { m -> m.programme?.title?.takeIf { crests[it].stateIn(scores.value) != null } }

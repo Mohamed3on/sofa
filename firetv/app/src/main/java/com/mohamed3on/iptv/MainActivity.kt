@@ -97,6 +97,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import com.mohamed3on.iptv.data.liveNow
+import com.mohamed3on.iptv.data.resolve
 import kotlinx.coroutines.launch
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
@@ -301,10 +307,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** The last channel; with none, the first of the list's start group (until the overlay, U9). */
-    private fun startChannel(feed: Feed) = when (val action = feed.startAction(graph.history.last)) {
-        is StartAction.Play -> action.channel
-        is StartAction.OpenList -> feed.channelsIn(action.group).firstOrNull()
+    /**
+     * Live now first: the last channel when it shows a match on now, else Live now's top match (the player then
+     * opens the list on it). With no match on, the last channel; with none, the first of the list's start group (U9).
+     */
+    private suspend fun startChannel(feed: Feed): Channel? {
+        val guide = withTimeoutOrNull(GUIDE_WAIT_MS) { graph.sync.guide.filterNotNull().first() }
+        val live = guide?.let { g ->
+            withContext(Dispatchers.IO) { runCatching { feed.liveNow(g.airingMatches(System.currentTimeMillis() / 1000), g.crests, scores = graph.scores.scores.value) }.getOrNull() }
+        }
+        val last = graph.history.last?.let(feed::resolve)
+        return last?.takeIf { live?.matchOf(it) != null } ?: live?.entries?.firstOrNull()?.tune
+            ?: when (val action = feed.startAction(graph.history.last)) {
+                is StartAction.Play -> action.channel
+                is StartAction.OpenList -> feed.channelsIn(action.group).firstOrNull()
+            }
     }
 
     // Every key resets the idle stop (R24). While it asks, any key answers and goes no further;
@@ -341,6 +358,8 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val TAG = "IptvPlayer"
+        /** How long launch waits for the cached guide (Live now) before starting without it. */
+        const val GUIDE_WAIT_MS = 2_000L
     }
 }
 

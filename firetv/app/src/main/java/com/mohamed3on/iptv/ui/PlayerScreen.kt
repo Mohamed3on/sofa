@@ -138,6 +138,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -309,7 +311,16 @@ private fun PlayerChrome(
     suspend fun currentLiveNow(): LiveNow? {
         val g = guide
         val now = System.currentTimeMillis() / 1000
-        return withContext(Dispatchers.IO) { runCatching { feed.liveNow(g?.airingMatches(now).orEmpty(), g?.crests.orEmpty()) }.getOrNull() }
+        return withContext(Dispatchers.IO) { runCatching { feed.liveNow(g?.airingMatches(now).orEmpty(), g?.crests.orEmpty(), now, graph.scores.scores.value) }.getOrNull() }
+    }
+
+    // Launch starts on a Live now match when one is on (MainActivity's startChannel): the list opens on its row there.
+    LaunchedEffect(session) {
+        val first = session.state.mapNotNull { it.requested }.first()
+        val live = currentLiveNow()
+        if (live?.matchOf(first) == null || session.state.value.requested != first) return@LaunchedEffect
+        zapContext = live.contextFor(first)
+        if (!movies && layer == Layer.None) openList(groups = false)
     }
 
     fun perform(action: KeyAction) {

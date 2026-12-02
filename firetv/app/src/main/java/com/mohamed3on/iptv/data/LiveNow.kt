@@ -1,6 +1,7 @@
 package com.mohamed3on.iptv.data
 
 import com.mohamed3on.iptv.ui.feedFlag
+import kotlin.math.abs
 
 /** A Live now row: a confirmed match ([programme] set) or an unconfirmed event slot. [via] is the 🏆 row it was found on. */
 data class LiveEntry(
@@ -33,8 +34,12 @@ class SameMatch(channels: List<Channel>) : List<Channel> by channels
  * top-ranked feed, abroad ones only when their picture holds up ([withinBar]). Then 🏆 event slots whose
  * name reads as a fixture, one per name. [crests] (the guide's, by title) tell titles in other languages apart. An event
  * slot the server placed on a real fixture ([Channel.kickoff]) is that match while it's on, at [nowSec], and isn't listed otherwise.
+ * Matches come biggest first ([importance], with the live [scores]), then by kick-off.
  */
-fun Feed.liveNow(airing: List<Airing>, crests: Map<String, Crests> = emptyMap(), nowSec: Long = System.currentTimeMillis() / 1000): LiveNow {
+fun Feed.liveNow(
+    airing: List<Airing>, crests: Map<String, Crests> = emptyMap(), nowSec: Long = System.currentTimeMillis() / 1000,
+    scores: Map<String, MatchState> = emptyMap(),
+): LiveNow {
     val byTvgId = airing.groupBy { it.tvgId }
     val trophy = channels.filter { it.group.startsWith(TROPHY) }
     // Once per channel: its 🏆 copies share the listing. Other channels with the same title join it in sameMatchOnce.
@@ -68,11 +73,26 @@ fun Feed.liveNow(airing: List<Airing>, crests: Map<String, Crests> = emptyMap(),
     }.map { m ->
         val all = withinBar((listOf(m.tune) + m.alsoOn).sortedWith(BEST_FIRST))
         m.copy(tune = all.first(), alsoOn = all.drop(1))
-    }.sortedBy { it.programme!!.start }
+    }.sortedWith(compareByDescending<LiveEntry> { importance(it, crests, scores) }.thenBy { it.programme!!.start })
     val listed = confirmed.flatMapTo(HashSet()) { m -> (listOf(m.tune) + m.alsoOn).map { it.family } }
     val slots = trophy.filter { it.slot && it.fixture && it.kickoff == null && it.family !in folded && it.family !in listed }
         .distinctBy { it.name }.map { LiveEntry(it.name, null, it, bestOf(it)) }
     return LiveNow(confirmed, slots)
+}
+
+/**
+ * How much a match is worth watching: its two squads' value ([Crests.worth]), half as much again while it looks exciting
+ * by its live score: close late on (60' or later, a goal or less between the sides) or four goals or more. A match that
+ * has finished (its channel still on the coverage after it) is worth nothing.
+ */
+private fun importance(m: LiveEntry, crests: Map<String, Crests>, scores: Map<String, MatchState>): Double {
+    val c = crests[m.programme!!.title] ?: return 0.0
+    val state = c.key?.let(scores::get)
+    if (state?.state == "post") return 0.0
+    val s = state?.takeIf { it.state == "in" }
+    val minute = s?.clock?.takeWhile(Char::isDigit)?.toIntOrNull() ?: 0 // "HT" is no minute
+    val exciting = s != null && ((minute >= 60 && abs(s.hs - s.away) <= 1) || s.hs + s.away >= 4)
+    return c.worth * if (exciting) 1.5 else 1.0
 }
 
 /** A slot placed on a fixture is that match from a quarter-hour before kick-off to the end of its extra time. */
