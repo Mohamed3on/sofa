@@ -34,7 +34,7 @@ class SameMatch(channels: List<Channel>) : List<Channel> by channels
  * top-ranked feed, abroad ones only when their picture holds up ([withinBar]). Then 🏆 event slots whose
  * name reads as a fixture, one per name. [crests] (the guide's, by title) tell titles in other languages apart. An event
  * slot the server placed on a real fixture ([Channel.kickoff]) is that match while it's on, at [nowSec], and isn't listed otherwise.
- * Matches come biggest first ([importance], with the live [scores]), then by kick-off.
+ * Matches come biggest first ([importance], with the live [scores]), then by kick-off; one the [scores] say has finished goes last, and [FINISHED_FOR] later out.
  */
 fun Feed.liveNow(
     airing: List<Airing>, crests: Map<String, Crests> = emptyMap(), nowSec: Long = System.currentTimeMillis() / 1000,
@@ -70,6 +70,11 @@ fun Feed.liveNow(
         folded += more.map { it.family }
         val alsoOn = (m.alsoOn + more.map { bestOf(it) }).distinctBy { it.family }.filter { it.family != m.tune.family }
         m.copy(alsoOn = alsoOn)
+    }.filter { m ->
+        // Full time by the scoreboards: gone [FINISHED_FOR] after, though its channels' guide slot runs on into the coverage.
+        val key = crests[m.programme!!.title]?.key ?: return@filter true
+        if (scores[key]?.state != "post") return@filter true
+        nowSec - finishedAt.getOrPut(key) { nowSec } < FINISHED_FOR
     }.map { m ->
         val all = withinBar((listOf(m.tune) + m.alsoOn).sortedWith(BEST_FIRST))
         m.copy(tune = all.first(), alsoOn = all.drop(1))
@@ -82,8 +87,8 @@ fun Feed.liveNow(
 
 /**
  * How much a match is worth watching: its two squads' value ([Crests.worth]), half as much again while it looks exciting
- * by its live score: close late on (60' or later, a goal or less between the sides) or four goals or more. A match that
- * has finished (its channel still on the coverage after it) is worth nothing.
+ * by its live score: close late on (60' or later, a goal or less between the sides) or four goals or more. A finished
+ * match, in its last [FINISHED_FOR], is worth nothing.
  */
 private fun importance(m: LiveEntry, crests: Map<String, Crests>, scores: Map<String, MatchState>): Double {
     val c = crests[m.programme!!.title] ?: return 0.0
@@ -94,6 +99,10 @@ private fun importance(m: LiveEntry, crests: Map<String, Crests>, scores: Map<St
     val exciting = s != null && ((minute >= 60 && abs(s.hs - s.away) <= 1) || s.hs + s.away >= 4)
     return c.worth * if (exciting) 1.5 else 1.0
 }
+
+/** How long a finished match stays in Live now (last), from when the app first saw its full time; then [finishedAt] by its key. */
+private const val FINISHED_FOR = 15 * 60L
+private val finishedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
 /** A slot placed on a fixture is that match from a quarter-hour before kick-off to the end of its extra time. */
 private const val SLOT_BEFORE = 15 * 60L
