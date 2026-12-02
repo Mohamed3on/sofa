@@ -195,6 +195,9 @@ private data class GroupSource(val name: String) : Source {
 }
 
 /** A channel-column entry; [key] is stable across refreshes so focus stays on the same row. */
+/** CH+/CH− move this many rows outside Live now. */
+private const val PAGE_ROWS = 6
+
 private sealed interface Item {
     val key: String
 }
@@ -408,9 +411,10 @@ fun ChannelOverlay(
 
     val scores = LocalScores.current
     // Worked out while the list is open (and at once on opening), not each minute under a film or the bare picture.
-    // Kept between openings: the list reopens on the last one at once (Left lands on Live now), never on an empty
-    // Live now while the TV works it out again, which takes it seconds.
-    var live by remember(feed, guide) { mutableStateOf<LiveNow?>(null) }
+    // Kept between openings and across a new guide or channel list, until the next one is worked out: the list reopens
+    // on the last one at once (Left lands on Live now), and the rows never empty under focus. Emptied, focus was lost
+    // for good: the guide downloaded just after launch swapped in while the list stood open on Live now.
+    var live by remember { mutableStateOf<LiveNow?>(null) }
     LaunchedEffect(feed, guide, open) {
         if (!open) return@LaunchedEffect
         snapshotFlow { clock.value }.collectLatest { now ->
@@ -944,6 +948,42 @@ fun ChannelOverlay(
                         if (list == null || onKeyboard) return@onKeyEvent false
                         if (it.type == KeyEventType.KeyDown) {
                             focusChannels(if (code == AndroidKeyEvent.KEYCODE_MEDIA_REWIND) list.indexOfFirst { item -> item.focusable } else list.indexOfLast { item -> item.focusable })
+                        }
+                        return@onKeyEvent true
+                    }
+                    val channelKey = code == AndroidKeyEvent.KEYCODE_CHANNEL_UP || code == AndroidKeyEvent.KEYCODE_CHANNEL_DOWN
+                    val upDown = code == AndroidKeyEvent.KEYCODE_DPAD_UP || code == AndroidKeyEvent.KEYCODE_DPAD_DOWN
+                    // Live now, as full screen: Up/Down the next or previous match (its first channel), CH+/CH− through the
+                    // match's own channels (CH+ the next, as Down is). A fresh press wraps round; a held one stops at the end.
+                    val starts = if (source == LiveSource && (channelKey || upDown)) items?.let { l -> l.indices.filter { i -> l[i] is MatchItem || l[i] is LiveItem } } else null
+                    if (!starts.isNullOrEmpty() && !onKeyboard) {
+                        val list = items!!
+                        if (it.type == KeyEventType.KeyDown) {
+                            val k = starts.indexOfLast { i -> i <= focusedIndex }.coerceAtLeast(0)
+                            val rows = { j: Int -> (starts[j] until (starts.getOrNull(j + 1) ?: list.size)).filter { i -> list[i].focusable } }
+                            val held = it.nativeKeyEvent.repeatCount > 0
+                            if (upDown) {
+                                val step = if (code == AndroidKeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
+                                val to = (1..starts.size).asSequence().map { n -> k + n * step }
+                                    .takeWhile { j -> !held || j in starts.indices }
+                                    .firstNotNullOfOrNull { j -> rows(j.mod(starts.size)).firstOrNull() }
+                                to?.let { i -> focusChannels(i) }
+                            } else {
+                                val r = rows(k)
+                                val at = r.indexOf(focusedIndex)
+                                val j = at + if (code == AndroidKeyEvent.KEYCODE_CHANNEL_UP) 1 else -1
+                                if (r.size > 1 && (!held || j in r.indices)) focusChannels(r[j.mod(r.size)])
+                            }
+                        }
+                        return@onKeyEvent true
+                    }
+                    // CH+/CH− elsewhere: a screenful of rows (CH+ down, as Down is).
+                    if (channelKey) {
+                        val list = items
+                        if (list == null || onKeyboard) return@onKeyEvent false
+                        if (it.type == KeyEventType.KeyDown) {
+                            val i = (focusedIndex + if (code == AndroidKeyEvent.KEYCODE_CHANNEL_UP) PAGE_ROWS else -PAGE_ROWS).coerceIn(0, list.lastIndex)
+                            ((i until list.size).firstOrNull { j -> list[j].focusable } ?: list.indexOfLast { item -> item.focusable }).let { j -> focusChannels(j) }
                         }
                         return@onKeyEvent true
                     }
