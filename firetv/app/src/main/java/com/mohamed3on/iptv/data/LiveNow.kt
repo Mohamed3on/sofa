@@ -60,13 +60,13 @@ fun Feed.liveNow(
     // 104"), is listed under it: a team word from each side, so the club channel "LA LIGA - ATLETICO MADRID" is not. The
     // sides are as any of the match's titles names them, or in English as its crests do ("UEFA | 06 - Croatia vs Czechia"
     // when the titles say "Czech Republic" and "Chéquia").
-    val named = channels.filter { it.slot && it.fixture }
+    val named = channels.filter { it.slot && it.fixture }.associateWith { teamWords(it.name) }
     val folded = HashSet<String>()
     val confirmed = sameMatchOnce(matches, crests).map { (m, titles) ->
         val english = crests[m.programme!!.title]?.let { c -> teamWords(c.homeName.orEmpty()) to teamWords(c.awayName.orEmpty()) }
         val sides = titles.mapNotNull { sidesOf(fixtureOf(it)) } + listOfNotNull(english?.takeIf { it.first.isNotEmpty() && it.second.isNotEmpty() })
         if (sides.isEmpty()) return@map m
-        val more = named.filter { s -> teamWords(s.name).let { w -> sides.any { (home, away) -> w.any { it in home } && w.any { it in away } } } }
+        val more = named.filter { (_, w) -> sides.any { (home, away) -> w.any { it in home } && w.any { it in away } } }.keys
         folded += more.map { it.family }
         val alsoOn = (m.alsoOn + more.map { bestOf(it) }).distinctBy { it.family }.filter { it.family != m.tune.family }
         m.copy(alsoOn = alsoOn)
@@ -141,22 +141,24 @@ private fun sidesOf(fixture: String): Pair<Set<String>, Set<String>>? {
  * gets its crests and score. Each comes with every title of its group.
  */
 private fun sameMatchOnce(matches: List<LiveEntry>, crests: Map<String, Crests>): List<Pair<LiveEntry, List<String>>> {
-    val teams = matches.associateWith { m -> crests[m.programme!!.title]?.key?.split('|')?.filter { it.isNotEmpty() }?.toSet()?.takeIf { it.size == 2 } }
-    val groups = mutableListOf<MutableList<LiveEntry>>()
-    for (m in matches) {
-        val words = fixtureWords(m.title)
-        val same = teams[m]
+    // By index, worked out once each: an entry's hash walks its programme and channels, and the TV takes seconds over it.
+    val teams = matches.map { m -> crests[m.programme!!.title]?.key?.split('|')?.filter { it.isNotEmpty() }?.toSet()?.takeIf { it.size == 2 } }
+    val words = matches.map { fixtureWords(it.title) }
+    val groups = mutableListOf<MutableList<Int>>()
+    for ((i, m) in matches.withIndex()) {
+        val same = teams[i]
         val group = groups.firstOrNull { g ->
-            val first = g.first()
+            val first = matches[g.first()]
             first.comp == m.comp && first.programme!!.start < m.programme!!.stop && m.programme.start < first.programme.stop &&
-                ((fixtureWords(first.title) intersect words).size >= 2 || (same != null && g.any { teams[it] == same }))
+                ((words[g.first()] intersect words[i]).size >= 2 || (same != null && g.any { teams[it] == same }))
         }
-        if (group != null) group += m else groups += mutableListOf(m)
+        if (group != null) group += i else groups += mutableListOf(i)
     }
-    return groups.map { g ->
+    return groups.map { ids ->
+        val g = ids.map(matches::get)
         // A guide title before an event slot's name ("UEFA | 08 - Spain vs England 7:45pm").
         val title = g.sortedWith(compareBy({ it.via.slot }, { !VERSUS.containsMatchIn(it.title) }, { it.title.length })).first().title
-        val programme = g.firstOrNull { teams[it] != null }?.programme ?: g.first().programme
+        val programme = ids.firstOrNull { teams[it] != null }?.let { matches[it].programme } ?: g.first().programme
         g.first().copy(title = fixtureOf(title), programme = programme, alsoOn = g.drop(1).map { it.tune }.distinctBy { it.family }.filter { it.family != g.first().tune.family }) to
             g.map { it.programme!!.title }
     }

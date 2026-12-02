@@ -3,7 +3,8 @@ package com.mohamed3on.iptv.data
 import java.text.Normalizer
 
 /** The server's search form of a title: accents stripped, lowercased ("München" → "munchen"). */
-fun searchNorm(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{M}"), "").lowercase()
+fun searchNorm(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFD).replace(MARKS, "").lowercase()
+private val MARKS = Regex("\\p{M}")
 
 /** A programme found by search, on the best feed of the channel family airing it. */
 data class SearchHit(val programme: Programme, val tune: Channel, val comp: String?)

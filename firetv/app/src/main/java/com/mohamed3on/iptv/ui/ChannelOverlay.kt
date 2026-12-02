@@ -60,7 +60,6 @@ import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -409,11 +408,14 @@ fun ChannelOverlay(
 
     val scores = LocalScores.current
     // Worked out while the list is open (and at once on opening), not each minute under a film or the bare picture.
-    val live by produceState<LiveNow?>(null, feed, guide, open) {
-        if (!open) return@produceState
+    // Kept between openings: the list reopens on the last one at once (Left lands on Live now), never on an empty
+    // Live now while the TV works it out again, which takes it seconds.
+    var live by remember(feed, guide) { mutableStateOf<LiveNow?>(null) }
+    LaunchedEffect(feed, guide, open) {
+        if (!open) return@LaunchedEffect
         snapshotFlow { clock.value }.collectLatest { now ->
             // The guide can be swapped (and the old file closed) mid-read after a download: keep what is shown.
-            value = withContext(Dispatchers.IO) {
+            live = withContext(Dispatchers.IO) {
                 val airing = if (guide == null) emptyList() else runCatching { guide.airingMatches(now) }.getOrNull()
                 // With the guide's crests, as the player's Live now: one match titled in two languages that share no
                 // word ("Germany vs Netherlands", "Tyskland - Nederland") is then one row, not two.
