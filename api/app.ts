@@ -31,7 +31,7 @@ import { withEpisodeScores } from '../lib/episode-scores.js'
 import { crestsReady, titleMatch } from '../lib/crests.js'
 import { fixturesReady, judgeFixtures, keptFixtures } from '../lib/fixtures.js'
 import { liveMatches } from '../lib/live-matches.js'
-import { squadValuesReady, teamValues } from '../lib/squad-values.js'
+import { squadValuesReady, teamMarks, teamValues } from '../lib/squad-values.js'
 import { iptvCopies, markInfringing, titleCopies } from '../lib/copies.js'
 import { curatedGuide, fetchCuratedChannels, saneFps, vodChannels, withBackupFeeds, withCompetitionGroups } from '../lib/curation.js'
 import { backupConfigFromEnv, configFromEnv } from '../lib/provider.js'
@@ -59,7 +59,7 @@ export async function channels() {
 
 export async function guide() {
   const [{ channels, xml }] = await Promise.all([curatedGuide(), crestsReady(), fixturesReady(), squadValuesReady()])
-  const body = buildAppGuide(channels, xml, Date.now(), titleMatch, keptFixtures(), teamValues())
+  const body = buildAppGuide(channels, xml, Date.now(), titleMatch, keptFixtures(), teamValues(), teamMarks())
   void judgeFixtures() // the titles this build couldn't place, for the next
   return new Response(body, { headers: { 'Content-Type': 'application/gzip' } })
 }

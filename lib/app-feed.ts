@@ -7,6 +7,7 @@ import { fixtureTeams, type TitleMatch } from './crests.js'
 import { fixtureCrests, fixturesVersion, fixtureVerdict, judgeFixtures, keptFixtures, slotFixture, type Fixtures } from './fixtures.js'
 import { medianMbps, qualityOf } from './quality.js'
 import { flakyRank } from './flaky.js'
+import type { TeamMark } from './squad-values.js'
 
 export interface AppChannel {
   id: number
@@ -160,7 +161,8 @@ export function guideDescr(title: string, raw: string): string {
  * (home, away, either null), for the app's match rows, and its teams' keys (/api/app/matches files
  * live scores under "home_key|away_key") and short names; an app before it never reads the table,
  * and one before the keys reads only the first three columns. [values] (team key → worth: squad value plus a standout bonus, € millions) is the
- * team_values table Live now ranks matches by; an app before it never reads it.
+ * team_values table Live now ranks matches by; an app before it never reads it. [marks] add each club's form and points
+ * gap in its league to its row, which the app shows as badges; an app before them reads only the first two columns.
  */
 // Broadcasters' superscript tags ("ᴸᶦᵛᵉ") are letters too, never a team.
 const SUPERSCRIPT = /[ᴬ-ᶿ⁰-₟]+/g
@@ -252,7 +254,7 @@ export async function guideUpcoming(): Promise<Map<string, Map<string, number>>>
   }
 }
 
-export function buildAppGuide(channels: Channel[], xmltv: string, now = Date.now(), crests?: (title: string, onNow: boolean) => TitleMatch | null, fx?: Fixtures, values: Record<string, number> = {}): Uint8Array {
+export function buildAppGuide(channels: Channel[], xmltv: string, now = Date.now(), crests?: (title: string, onNow: boolean) => TitleMatch | null, fx?: Fixtures, values: Record<string, number> = {}, marks: Record<string, TeamMark> = {}): Uint8Array {
   const db = new Database(':memory:')
   db.run(`CREATE TABLE programmes (tvg_id TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
     title TEXT NOT NULL, norm TEXT NOT NULL, descr TEXT NOT NULL, synthetic INTEGER NOT NULL, match INTEGER NOT NULL, comp TEXT)`)
@@ -280,9 +282,11 @@ export function buildAppGuide(channels: Channel[], xmltv: string, now = Date.now
     const f = c.isEventSlot && couldBeLiveMatch(c.name) ? slotFixture(fx, c.name, now / 1000) : undefined
     if (f && f !== 'stale') { const m = fixtureCrests(f); crest.run(c.name, m.home, m.away, m.homeKey, m.awayKey, m.homeName, m.awayName) }
   }
-  db.run('CREATE TABLE team_values (key TEXT PRIMARY KEY, value REAL NOT NULL)')
-  const value = db.prepare('INSERT INTO team_values VALUES (?, ?)')
-  db.transaction(() => { for (const [k, v] of Object.entries(values)) value.run(k, v) })()
+  db.run('CREATE TABLE team_values (key TEXT PRIMARY KEY, value REAL NOT NULL, form TEXT, gap REAL, league TEXT)')
+  const value = db.prepare('INSERT INTO team_values VALUES (?, ?, ?, ?, ?)')
+  db.transaction(() => {
+    for (const [k, v] of Object.entries(values)) { const m = marks[k]; value.run(k, v, m?.form ?? null, m?.gap ?? null, m?.league ?? null) }
+  })()
   db.run('CREATE INDEX programmes_channel ON programmes (tvg_id, start)')
   db.run('CREATE INDEX programmes_start ON programmes (start)')
   const file = db.serialize()
