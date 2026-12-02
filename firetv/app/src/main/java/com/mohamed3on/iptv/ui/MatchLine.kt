@@ -23,6 +23,7 @@ import androidx.tv.material3.Text
 import com.mohamed3on.iptv.data.Channel
 import com.mohamed3on.iptv.data.Crests
 import com.mohamed3on.iptv.data.MatchState
+import com.mohamed3on.iptv.data.TeamMark
 import com.mohamed3on.iptv.ui.theme.FitText
 import com.mohamed3on.iptv.ui.theme.Palette
 import com.mohamed3on.iptv.ui.theme.Space
@@ -122,14 +123,32 @@ private fun Fixture(match: Match, style: TextStyle, modifier: Modifier = Modifie
     )
 }
 
-/** A known match on one line, the same everywhere: [67'] (crest) Man Utd 4–4 Aston Villa (crest). */
+/** A known match on one line, the same everywhere: [67'] 🔥 (crest) Man Utd 4–4 Aston Villa (crest) ▼6. */
 @Composable
 fun MatchLine(match: Match, style: TextStyle, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
         MatchPill(match.state)
+        match.crests.homeMark?.let { TeamBadges(it) }
         Crest(match.crests.home, name = match.crests.homeName)
         Fixture(match, style, Modifier.weight(1f, fill = false))
         Crest(match.crests.away, name = match.crests.awayName)
+        match.crests.awayMark?.let { TeamBadges(it) }
+    }
+}
+
+private val gapStyle = Type.caption.tabular
+private val aboveStyle = gapStyle.copy(color = Palette.good)
+private val belowStyle = gapStyle.copy(color = Palette.live)
+
+/**
+ * A side's SquadStat badges, outside its crest: 🔥 in top form, 🧊 in bottom form, then ▲4 in green (▼6 in red) for
+ * the points it is above (below) where its squad's value puts it in this league.
+ */
+@Composable
+private fun TeamBadges(mark: TeamMark) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Space.xs), verticalAlignment = Alignment.CenterVertically) {
+        if (mark.form != 0) Text(if (mark.form > 0) "🔥" else "🧊", style = Type.caption)
+        mark.gap?.let { Text(if (it > 0) "▲$it" else "▼${-it}", style = if (it > 0) aboveStyle else belowStyle, maxLines = 1, softWrap = false) }
     }
 }
 
@@ -148,6 +167,7 @@ fun Matchup(match: Match, comp: String?) {
         Sides(
             home = {
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalAlignment = Alignment.CenterVertically) {
+                    match.crests.homeMark?.let { TeamBadges(it) }
                     Crest(match.crests.home, MATCHUP_CREST, name = match.crests.homeName)
                     FitText(match.crests.homeName.orEmpty(), Type.title, Modifier.weight(1f, fill = false))
                 }
@@ -162,6 +182,7 @@ fun Matchup(match: Match, comp: String?) {
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.m), verticalAlignment = Alignment.CenterVertically) {
                     FitText(match.crests.awayName.orEmpty(), Type.title, Modifier.weight(1f, fill = false))
                     Crest(match.crests.away, MATCHUP_CREST, name = match.crests.awayName)
+                    match.crests.awayMark?.let { TeamBadges(it) }
                 }
             },
             gap = Space.m,

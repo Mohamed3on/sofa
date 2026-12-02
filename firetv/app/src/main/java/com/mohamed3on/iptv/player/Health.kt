@@ -114,7 +114,7 @@ class HealthModel(
         }
         wasBuffering = s.buffering
         val slowLine = network != null && stream != null && network < stream
-        val vpn = if (slowLine && s.plainRoute) " · VPN may help" else ""
+        val vpn = if (slowLine && s.plainRoute) " · VPN may help ☰" else ""
         val numbers = if (network != null && stream != null) "network ${fmt(network)} of ${fmt(stream)} Mbps" else null
 
         fun health(level: Health.Level, reason: String?, corner: Boolean = level != Health.Level.Good) =

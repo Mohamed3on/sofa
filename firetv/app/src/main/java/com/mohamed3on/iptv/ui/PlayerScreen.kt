@@ -148,6 +148,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+/** The VPN app ☰ offers to open when the line is too slow on the plain route. */
+private const val PROTON = "ch.protonvpn.android"
 private const val BANNER_MS = 4_000L
 /** The info view is a peek: it closes on its own this long after opening or the last zap. */
 private const val INFO_MS = 10_000L
@@ -678,7 +680,12 @@ private fun PlayerChrome(
             val audioState = audio?.state?.collectAsState()?.value ?: AudioState()
             val choice by graph.route.choice.collectAsState()
             val effective by graph.route.effective.collectAsState()
+            val vpnOn by graph.network.vpn.collectAsState()
+            val context = LocalContext.current
+            val proton = remember { context.packageManager.run { getLeanbackLaunchIntentForPackage(PROTON) ?: getLaunchIntentForPackage(PROTON) } }
             QuickPanel(
+                onVpn = proton?.takeIf { !vpnOn }?.let { { context.startActivity(it) } },
+                vpnFirst = health?.reason?.contains("VPN") == true,
                 modifier = m,
                 open = layer == Layer.QuickPanel,
                 // The audio tracks are the full-screen player's, which multi-view stops.

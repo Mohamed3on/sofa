@@ -70,6 +70,10 @@ fun QuickPanel(
     /** Fetches the channels and guide now; [refreshStatus] is how the last press went, null before one. */
     onRefresh: () -> Unit,
     refreshStatus: String?,
+    /** Opens Proton VPN to connect; null hides the row (VPN on, or no Proton). The app then streams over it by itself. */
+    onVpn: (() -> Unit)? = null,
+    /** The line is too slow on the plain route ("VPN may help ☰"): the panel opens on Turn on VPN. */
+    vpnFirst: Boolean = false,
     /** Whether the channel playing is a favourite; null hides the row (nothing playing, multi-view). */
     favourite: Boolean? = null,
     onFavourite: () -> Unit = {},
@@ -85,6 +89,7 @@ fun QuickPanel(
     var openedFrom by remember { mutableStateOf<Page?>(null) }
     val audioRow = remember { FocusRequester() }
     val connectionRow = remember { FocusRequester() }
+    val vpnRow = remember { FocusRequester() }
     val favouriteRow = remember { FocusRequester() }
     val traktRow = remember { FocusRequester() }
     val trakt = LocalContext.current.graph.trakt
@@ -134,7 +139,7 @@ fun QuickPanel(
                                 Page.Audio -> audioRow
                                 Page.Connection -> connectionRow
                                 Page.Trakt -> traktRow
-                                else -> if (favourite != null) favouriteRow else if (hasAudio) audioRow else connectionRow
+                                else -> if (vpnFirst && onVpn != null) vpnRow else if (favourite != null) favouriteRow else if (hasAudio) audioRow else connectionRow
                             }.requestFocus()
                         }
                         // First, so ☰ then OK favourites the channel playing.
@@ -143,6 +148,7 @@ fun QuickPanel(
                             PanelRow("Audio", audio.selected?.let(::languageName), focus = audioRow) { page = Page.Audio }
                         }
                         PanelRow("Connection", routeValue(choice, effective), focus = connectionRow) { page = Page.Connection }
+                        if (onVpn != null) PanelRow("Turn on VPN", "Proton VPN", focus = vpnRow, onClick = onVpn)
                         // Multi-view (U11).
                         Column(verticalArrangement = Arrangement.spacedBy(Space.xs), content = views)
                         PanelRow("Refresh guide", refreshStatus, onClick = onRefresh)

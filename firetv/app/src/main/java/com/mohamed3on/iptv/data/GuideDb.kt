@@ -14,8 +14,19 @@ data class NowNext(val now: Programme?, val next: Programme?)
  * A live match's two crests as image URLs, home first; either may be missing. A guide from after live scores also names
  * both teams' short names ("Man Utd"), the match's [key] in [LiveScores.scores] and its 🏆 group [comp]; null in an older guide.
  * [worth]: both squads' value in € millions (a team the server has no value for adds nothing), which ranks Live now.
+ * [homeMark] and [awayMark]: what SquadStat's /form says of each side, null when nothing.
  */
-data class Crests(val home: String?, val away: String?, val homeName: String? = null, val awayName: String? = null, val key: String? = null, val comp: String? = null, val worth: Double = 0.0)
+data class Crests(
+    val home: String?, val away: String?, val homeName: String? = null, val awayName: String? = null, val key: String? = null,
+    val comp: String? = null, val worth: Double = 0.0, val homeMark: TeamMark? = null, val awayMark: TeamMark? = null,
+)
+
+/**
+ * A side's badges: [form] 1 in top form, -1 in bottom form, 0 neither (SquadStat's /form lists the top and bottom
+ * sides); [gap] the points it is above (or below) where its squad's value puts it in this match's league, null when
+ * not one of the biggest gaps or the match is in another competition.
+ */
+data class TeamMark(val form: Int, val gap: Int?)
 
 /**
  * A guide entry on [tvgId] (a live match, or a search hit); [norm] is the server's search form of its
@@ -30,6 +41,13 @@ class GuideDb private constructor(private val db: SQLiteDatabase) : Closeable {
         db.rawQuery("SELECT key, value FROM team_values", null).use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), c.getDouble(1)) } }
     }.getOrDefault(emptyMap())
 
+    /** Each marked team's form ("top", "bottom"), points gap and the league it is in, by its key; none in a guide from before them. */
+    private val teamMarks: Map<String, Triple<String?, Int?, String?>> = runCatching {
+        db.rawQuery("SELECT key, form, gap, league FROM team_values WHERE form IS NOT NULL OR gap IS NOT NULL", null).use { c ->
+            buildMap { while (c.moveToNext()) put(c.getString(0), Triple(c.getString(1), if (c.isNull(2)) null else c.getDouble(2).toInt(), c.getString(3))) }
+        }
+    }.getOrDefault(emptyMap())
+
     /** Each 🏆 match title's crests (the server's crests table; none in a guide from before it), read once at open. */
     val crests: Map<String, Crests> = runCatching {
         db.rawQuery(
@@ -37,7 +55,7 @@ class GuideDb private constructor(private val db: SQLiteDatabase) : Closeable {
                 "(SELECT title, MIN(comp) AS comp FROM programmes WHERE comp IS NOT NULL GROUP BY title) p ON p.title = c.title",
             null,
         ).use { c ->
-            buildMap { while (c.moveToNext()) put(c.getString(0), Crests(c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5), c.getString(6), worth(c.getString(5)))) }
+            buildMap { while (c.moveToNext()) put(c.getString(0), crests(c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5), c.getString(6))) }
         }
     }.recoverCatching {
         db.rawQuery("SELECT title, home, away FROM crests", null).use { c ->
@@ -45,7 +63,17 @@ class GuideDb private constructor(private val db: SQLiteDatabase) : Closeable {
         }
     }.getOrDefault(emptyMap())
 
-    private fun worth(key: String?) = key?.split('|').orEmpty().sumOf { teamValues[it] ?: 0.0 }
+    private fun crests(home: String?, away: String?, homeName: String?, awayName: String?, key: String?, comp: String?): Crests {
+        val keys = key?.split('|').orEmpty()
+        // A gap counts in its own league's matches: "🏆 Premier League" is SquadStat's "Premier League".
+        fun mark(team: String?) = teamMarks[team]?.let { (form, gap, league) ->
+            TeamMark(
+                form = when (form) { "top" -> 1; "bottom" -> -1; else -> 0 },
+                gap = gap?.takeIf { league != null && comp?.removePrefix("🏆")?.trim() == league },
+            ).takeIf { it.form != 0 || it.gap != null }
+        }
+        return Crests(home, away, homeName, awayName, key, comp, keys.sumOf { teamValues[it] ?: 0.0 }, mark(keys.getOrNull(0)), mark(keys.getOrNull(1)))
+    }
 
     /** What airs on [tvgId] at [nowSec] (null in a gap) and what follows it. */
     fun nowNext(tvgId: String, nowSec: Long): NowNext = nowNextOf(programmes(tvgId, nowSec, limit = 2), nowSec)

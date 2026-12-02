@@ -36,7 +36,7 @@ class HealthModelTest {
 
         val behind = stream.play(10, mediaPerSecond = 500)!!
         assertEquals(Health.Level.Warn, behind.level)
-        assertEquals("Network behind the stream · network 4.0 of 8.0 Mbps · VPN may help", behind.reason)
+        assertEquals("Network behind the stream · network 4.0 of 8.0 Mbps · VPN may help ☰", behind.reason)
     }
 
     @Test
