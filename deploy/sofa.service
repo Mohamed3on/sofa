@@ -9,11 +9,12 @@ User=sofa
 WorkingDirectory=/opt/sofa
 EnvironmentFile=/opt/sofa/.env
 Environment=NODE_ENV=production
-ExecStart=/usr/local/bin/bun server.ts
+# --smol collects more often: ~100 MB less held after a round of builds, at the same speed.
+ExecStart=/usr/local/bin/bun --smol server.ts
 Restart=on-failure
 RestartSec=5
-# The box is shared with another app; an EPG build peaks near 1GB.
-MemoryMax=2G
+# The box is shared with other apps; an EPG build peaks near 520 MB (more with the playlist building beside it).
+MemoryMax=1536M
 StandardOutput=journal
 StandardError=journal
 
