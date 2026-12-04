@@ -1251,59 +1251,60 @@ export async function fetchMyepgGuide(
       const resp = await download(url)
       if (!resp.ok || !resp.body) continue
       const reader = resp.body.pipeThrough(new DecompressionStream('gzip')).getReader()
-      const decoder = new TextDecoder()
       const remap = new Map<string, string[]>() // myepg channel id -> our tvg-ids
       // Ours claimed by a channel of this guide. Only channels an earlier guide actually fed
       // (`covered`) are closed to it, so an entry without programmes blocks no other guide.
       const claimed = new Set<string>()
       const feeder = new Map<string, string>() // our tvg-id -> the one guide channel feeding it
-      let buf = ''
+      // The guide is walked as bytes and only the programmes kept are decoded, each into a string of its own:
+      // a slice of a decoded chunk would hold the whole chunk, and so the ~170 MB guide, for the 6 h it is reused.
+      let buf: Buffer = Buffer.alloc(0)
       let inProgrammes = false
+      const [channelOpen, channelEnd, programmeOpen, programmeEnd, channelAttr] = ['<channel', '</channel>', '<programme', '</programme>', 'channel="'].map((n) => Buffer.from(n))
       while (true) {
         const { value, done } = await reader.read()
         if (done) break
-        buf += decoder.decode(value, { stream: true })
-        // Walk complete elements with a cursor, slicing the buffer ONCE per chunk —
-        // slicing per element re-copies the tail (O(n²) over a ~170MB guide).
+        buf = buf.length ? Buffer.concat([buf, value]) : Buffer.from(value.buffer, value.byteOffset, value.byteLength)
+        // Walk complete elements with a cursor, cutting the buffer ONCE per chunk.
         if (!inProgrammes) {
           let pos = 0
           let i: number
-          while ((i = buf.indexOf('</channel>', pos)) >= 0) {
-            const s = buf.lastIndexOf('<channel', i)
-            if (s >= 0) {
-              const block = buf.slice(s, i)
+          while ((i = buf.indexOf(channelEnd, pos)) >= 0) {
+            const s = buf.lastIndexOf(channelOpen, i)
+            if (s >= pos) {
+              const block = buf.toString('utf8', s, i)
               resolveMyepgChannel(block, remap, claimed, covered, lookups, matches, icons)
               collectNameIcons(block, names, icons)
             }
             pos = i + 10
           }
-          buf = buf.slice(pos)
-          const p = buf.indexOf('<programme')
-          if (p >= 0) { inProgrammes = true; buf = buf.slice(p) }
+          const p = buf.indexOf(programmeOpen, pos)
+          if (p >= 0) { inProgrammes = true; pos = p }
+          buf = buf.subarray(pos)
         }
         if (inProgrammes) {
           let pos = 0
           let i: number
-          while ((i = buf.indexOf('</programme>', pos)) >= 0) {
-            const s = buf.lastIndexOf('<programme', i)
-            if (s >= 0) {
-              const block = buf.slice(s, i + 12)
-              const cs = block.indexOf('channel="')
-              if (cs >= 0) {
-                const ce = block.indexOf('"', cs + 9)
-                const src = block.slice(cs + 9, ce)
-                for (const our of remap.get(src) ?? []) {
-                  // a Jev match and a name match can both point at ours — never feed it twice
-                  if ((feeder.get(our) ?? src) !== src) continue
-                  feeder.set(our, src)
-                  programmes.push(block.slice(0, cs) + `channel="${xml(our)}"` + block.slice(ce + 1))
-                  covered.add(our)
-                }
+          while ((i = buf.indexOf(programmeEnd, pos)) >= 0) {
+            const s = buf.lastIndexOf(programmeOpen, i)
+            const cs = s >= pos ? buf.indexOf(channelAttr, s) : -1
+            if (cs >= 0 && cs < i) {
+              const ce = buf.indexOf(34, cs + 9)
+              const src = buf.toString('utf8', cs + 9, ce)
+              const ours = remap.get(src)
+              const head = ours && buf.toString('utf8', s, cs)
+              const tail = ours && buf.toString('utf8', ce + 1, i + 12)
+              for (const our of ours ?? []) {
+                // a Jev match and a name match can both point at ours — never feed it twice
+                if ((feeder.get(our) ?? src) !== src) continue
+                feeder.set(our, src)
+                programmes.push(`${head}channel="${xml(our)}"${tail}`)
+                covered.add(our)
               }
             }
             pos = i + 12
           }
-          buf = buf.slice(pos)
+          buf = buf.subarray(pos)
         }
       }
       try { await reader.cancel() } catch { /* already drained */ }
@@ -1492,21 +1493,24 @@ export function buildEventEpg(
 
 /** The provider guide's programmes for [channels], and every Qatari one (buildEventEpg's clock check reads
  *  them): a tenth of its ~73M characters, which would otherwise be held for the 6 h a download is reused. */
-export function scopeProviderEpg(xml: string, channels: Channel[]): string {
+export function scopeProviderEpg(guide: Uint8Array, channels: Channel[]): string {
   const ids = new Set(channels.map((c) => c.tvgId))
   const keep: string[] = []
-  for (const m of xml.matchAll(/<programme\b[^>]*\bchannel="([^"]*)"[^>]*>[\s\S]*?<\/programme>/g)) if (ids.has(m[1]) || m[1].endsWith('.qa')) keep.push(m[0])
-  return keep.join('\n')
+  // Read as latin1, a byte a character, where the UTF-8 text decoded would take two (its Arabic names);
+  // the programmes kept are decoded once joined.
+  const bytes = Buffer.from(guide.buffer, guide.byteOffset, guide.byteLength).toString('latin1')
+  for (const m of bytes.matchAll(/<programme\b[^>]*\bchannel="([^"]*)"[^>]*>[\s\S]*?<\/programme>/g)) if (ids.has(m[1]) || m[1].endsWith('.qa')) keep.push(m[0])
+  return Buffer.from(keep.join('\n'), 'latin1').toString('utf8')
 }
 
-/** Fetch the provider's full XMLTV guide; '' on any failure (best-effort). */
-export async function fetchProviderEpg(cfg: XtreamConfig): Promise<string> {
+/** Fetch the provider's full XMLTV guide, as bytes; none on any failure (best-effort). */
+export async function fetchProviderEpg(cfg: XtreamConfig): Promise<Uint8Array> {
   try {
     const resp = await download(guideUrl(cfg))
-    if (!resp.ok) return ''
-    return await resp.text()
+    if (!resp.ok) return new Uint8Array()
+    return await resp.bytes()
   } catch {
-    return ''
+    return new Uint8Array()
   }
 }
 
@@ -1546,9 +1550,9 @@ async function buildCuratedGuide(): Promise<{ channels: Channel[]; xml: string }
     // provider EPG doesn't need the channel list, so its download overlaps curation;
     // a failed download is '', so it gets one more try 30s later, then another build's 15 min on
     const job: Promise<string> = fetchProviderEpg(cfg)
-      .then((x) => x || Bun.sleep(30_000).then(() => fetchProviderEpg(cfg)))
+      .then((x) => x.length ? x : Bun.sleep(30_000).then(() => fetchProviderEpg(cfg)))
       .then(async (x) => {
-        if (!x && providerGuide?.job === job) providerGuide.ttl = FAILED_GUIDE_TTL
+        if (!x.length && providerGuide?.job === job) providerGuide.ttl = FAILED_GUIDE_TTL
         return scopeProviderEpg(x, await channelsPromise)
       })
     providerGuide = { at: Date.now(), ttl: GUIDE_TTL, job }

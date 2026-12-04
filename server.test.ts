@@ -39,7 +39,7 @@ test('a stored quality reading makes the kept channel list stale; an unchanged o
   try {
     // the guide its 🏆 groups come from shares the list's pull
     const first = await channels()
-    expect([first.status, first.headers.get('cache-control')]).toEqual([200, 'private, s-maxage=1800, stale-while-revalidate=3600'])
+    expect([first.status, first.headers.get('cache-control')]).toEqual([200, 'private, s-maxage=1800'])
     await channels()
     expect(builds).toBe(1)
     expect(await post(50)).toEqual({ stored: true })

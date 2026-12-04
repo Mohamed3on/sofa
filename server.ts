@@ -104,16 +104,17 @@ async function answer(req: Request, route: Route): Promise<[Response, { fresh: n
   const res = data instanceof Response ? data : Response.json(data)
   if (!res.ok) return [res]
   if (route.invalidates) {
+    const gone = new Set<string>()
     for (const url of new Set([...cache.keys(), ...building.keys()])) {
       if (!route.invalidates(data, new URL(url))) continue
       cache.delete(url)
       if (building.has(url)) voided.add(url)
+      gone.add(url)
     }
+    purgeEdge(gone)
   }
   const life = typeof route.cache === 'function' ? route.cache(data) : route.cache
-  if (!life) return [res]
-  const scope = route.gate === 'playlist' ? 'public' : 'private'
-  res.headers.set('Cache-Control', life === 'no-store' ? life : `${scope}, s-maxage=${life.fresh}${life.stale ? `, stale-while-revalidate=${life.stale}` : ''}`)
+  if (life === 'no-store') res.headers.set('Cache-Control', life)
   return [res, life === 'no-store' ? undefined : life]
 }
 
@@ -140,16 +141,42 @@ async function cached(req: Request, route: Route): Promise<Response> {
   const now = Date.now()
   if (hit && now >= hit.fresh && now < hit.stale) build(req.url, req, route).catch(() => {})
   const entry = hit && now < hit.stale ? hit : await build(req.url, req, route)
-  return new Response(entry.body, entry.init)
+  // Cloudflare keeps an answer for what is left of its freshness here (the Cache Rule on /api/), and never a stale one,
+  // so its copy expires with this one; the token in the URL keys it apart from any other token's.
+  const left = Math.ceil((entry.fresh - Date.now()) / 1000)
+  const headers = new Headers(entry.init.headers)
+  const scope = purging() || !PURGED.has(new URL(req.url).pathname) ? 'public' : 'private'
+  headers.set('Cache-Control', left > 0 ? `${scope}, s-maxage=${left}` : 'no-store')
+  return new Response(entry.body, { ...entry.init, headers })
+}
+
+// The answers a POST above makes stale: Cloudflare keeps them only when it can be told to drop them (CF_ZONE_ID and
+// CF_PURGE_TOKEN, a token that may purge the zone's cache).
+const PURGED = new Set(['/api/playlist', '/api/app/channels', '/api/app/movie', '/api/app/copies'])
+const purging = () => !!process.env.CF_ZONE_ID && !!process.env.CF_PURGE_TOKEN
+
+/** Drops Cloudflare's copies of answers made stale here, by URL (with or without its query). */
+function purgeEdge(urls: Set<string>): void {
+  const { CF_ZONE_ID, CF_PURGE_TOKEN } = process.env
+  if (!urls.size || !purging()) return
+  const prefixes = [...new Set([...urls].map((u) => { const { host, pathname } = new URL(u); return host + pathname }))]
+  fetch(`https://api.cloudflare.com/client/v4/zones/${CF_ZONE_ID}/purge_cache`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${CF_PURGE_TOKEN}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ prefixes }),
+  }).then(async (r) => { if (!r.ok) console.error('edge purge', r.status, (await r.text()).slice(0, 200)) }, (e) => console.error('edge purge', e))
 }
 
 export async function handle(req: Request): Promise<Response> {
   const url = new URL(req.url)
   const route = routes[url.pathname]
-  if (!route || (route.method && req.method !== route.method)) return new Response('Not found', { status: 404 })
-  if (!gateOpen(route.gate, url)) return new Response('Forbidden', { status: 403 })
+  if (!route || (route.method && req.method !== route.method)) return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } })
+  if (!gateOpen(route.gate, url)) return new Response('Forbidden', { status: 403, headers: { 'Cache-Control': 'no-store' } })
   // Only routes that may keep an answer go through the cache: the rest never hold a body in memory.
-  return typeof route.cache === 'object' || typeof route.cache === 'function' ? cached(req, route) : (await answer(req, route))[0]
+  const res = typeof route.cache === 'object' || typeof route.cache === 'function' ? await cached(req, route) : (await answer(req, route))[0]
+  // Cloudflare caches /api/ answers that say nothing (an error, a missing file) for minutes.
+  if (!res.headers.has('Cache-Control')) res.headers.set('Cache-Control', 'no-store')
+  return res
 }
 
 if (import.meta.main) {

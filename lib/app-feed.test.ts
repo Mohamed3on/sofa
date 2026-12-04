@@ -146,11 +146,11 @@ describe('guide', () => {
     expect(await res.text()).toMatchSnapshot()
   })
 
-  test("/api/app/guide is private", async () => {
+  test("/api/app/guide is kept at the edge under its token, with no CORS", async () => {
     process.env.APP_TOKENS = "app"
     const res = await handle(new Request("http://localhost/api/app/guide?t=app"))
     expect(res.status).toBe(200)
-    expect(res.headers.get("cache-control")).toBe("private, s-maxage=900")
+    expect(res.headers.get("cache-control")).toBe("public, s-maxage=900")
     expect(res.headers.get("access-control-allow-origin")).toBeNull()
   })
 
