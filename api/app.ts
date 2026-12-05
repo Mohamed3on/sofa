@@ -32,7 +32,7 @@ import { withEpisodeScores } from '../lib/episode-scores.js'
 import { crestsReady, titleMatch } from '../lib/crests.js'
 import { fixturesReady, judgeFixtures, keptFixtures } from '../lib/fixtures.js'
 import { liveMatches } from '../lib/live-matches.js'
-import { squadValuesReady, teamMarks, teamValues } from '../lib/squad-values.js'
+import { matchWorth, squadValuesReady, teamMarks, teamValues } from '../lib/squad-values.js'
 import { iptvCopies, markInfringing, titleCopies } from '../lib/copies.js'
 import { curatedGuide, fetchCuratedChannels, saneFps, vodChannels, withBackupFeeds, withCompetitionGroups } from '../lib/curation.js'
 import { backupConfigFromEnv, configFromEnv } from '../lib/provider.js'
@@ -66,7 +66,7 @@ export async function guide() {
 }
 
 /**
- * Today's scores, each with what ranks and badges it now: [worth] both sides' value in € millions, [homeMark] and
+ * Today's scores, each with what ranks and badges it now: [worth] both sides' value in € millions as [matchWorth] raises it, [homeMark] and
  * [awayMark] their form and points gap. The app polls this every 30 s, which also keeps SquadStat's numbers read
  * every 15 minutes ([teamValues] reads them again when due), so a change reaches Live now within a minute or two.
  */
@@ -74,7 +74,7 @@ export async function matches() {
   const [scores, values, marks] = [await liveMatches(), teamValues(), teamMarks()]
   return Object.fromEntries(Object.entries(scores).map(([key, m]) => {
     const [home, away] = key.split('|')
-    return [key, { ...m, worth: (values[home] ?? 0) + (values[away] ?? 0), homeMark: marks[home], awayMark: marks[away] }]
+    return [key, { ...m, worth: matchWorth(home, away, values, marks), homeMark: marks[home], awayMark: marks[away] }]
   }))
 }
 

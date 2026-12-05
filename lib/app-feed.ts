@@ -7,7 +7,7 @@ import { fixtureTeams, type TitleMatch } from './crests.js'
 import { fixtureCrests, fixturesVersion, fixtureVerdict, judgeFixtures, keptFixtures, slotFixture, type Fixtures } from './fixtures.js'
 import { medianMbps, qualityOf } from './quality.js'
 import { flakyRank } from './flaky.js'
-import type { TeamMark } from './squad-values.js'
+import { matchWorth, type TeamMark } from './squad-values.js'
 
 export interface AppChannel {
   id: number
@@ -160,8 +160,8 @@ export function guideDescr(title: string, raw: string): string {
  * ago are dropped. With [crests], a crests table gives each such match title's two crests
  * (home, away, either null), for the app's match rows, and its teams' keys (/api/app/matches files
  * live scores under "home_key|away_key") and short names; an app before it never reads the table,
- * and one before the keys reads only the first three columns. [values] (team key → worth: squad value plus a standout bonus, € millions) is the
- * team_values table Live now ranks matches by; an app before it never reads it. [marks] add each club's form and points
+ * and one before the keys reads only the first three columns; its worth, the match's [matchWorth], ranks Live now.
+ * [values] (team key → squad value, € millions) is the team_values table; an app before it never reads it. [marks] add each club's form and points
  * gap in its league to its row, which the app shows as badges; an app before them reads only the first two columns.
  */
 // Broadcasters' superscript tags ("ᴸᶦᵛᵉ") are letters too, never a team.
@@ -260,8 +260,9 @@ export function buildAppGuide(channels: Channel[], xmltv: string, now = Date.now
     title TEXT NOT NULL, norm TEXT NOT NULL, descr TEXT NOT NULL, synthetic INTEGER NOT NULL, match INTEGER NOT NULL, comp TEXT)`)
   const insert = db.prepare('INSERT INTO programmes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
   const { rows, replays, comps, cutoff, verdicts } = guideCompetitions(channels, xmltv, now, fx)
-  db.run('CREATE TABLE crests (title TEXT PRIMARY KEY, home TEXT, away TEXT, home_key TEXT, away_key TEXT, home_name TEXT, away_name TEXT)')
-  const crest = db.prepare('INSERT OR IGNORE INTO crests VALUES (?, ?, ?, ?, ?, ?, ?)')
+  db.run('CREATE TABLE crests (title TEXT PRIMARY KEY, home TEXT, away TEXT, home_key TEXT, away_key TEXT, home_name TEXT, away_name TEXT, worth REAL)')
+  const crest = db.prepare('INSERT OR IGNORE INTO crests VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+  const worth = (m: { homeKey?: string | null; awayKey?: string | null }) => m.homeKey && m.awayKey ? matchWorth(m.homeKey, m.awayKey, values, marks) : null
   db.transaction(() => {
     rows.forEach((r, i) => {
       if (!(r.stop > cutoff) || r.stop <= r.start) return // gone, or a zero-length entry that never airs
@@ -274,13 +275,13 @@ export function buildAppGuide(channels: Channel[], xmltv: string, now = Date.now
       const v = verdicts[i]
       const fixture = v?.live ? v.fixture : undefined
       const found = comp && match ? (fixture ? fixtureCrests(fixture) : crests?.(r.title, r.start <= now && r.stop > now)) : null
-      if (found) crest.run(r.title, found.home, found.away, found.homeKey, found.awayKey, found.homeName, found.awayName)
+      if (found) crest.run(r.title, found.home, found.away, found.homeKey, found.awayKey, found.homeName, found.awayName, worth(found))
     })
   })()
   // An event slot named for a real fixture: its name's crests and team keys, so the app takes it for that match.
   if (fx) for (const c of channels) {
     const f = c.isEventSlot && couldBeLiveMatch(c.name) ? slotFixture(fx, c.name, now / 1000) : undefined
-    if (f && f !== 'stale') { const m = fixtureCrests(f); crest.run(c.name, m.home, m.away, m.homeKey, m.awayKey, m.homeName, m.awayName) }
+    if (f && f !== 'stale') { const m = fixtureCrests(f); crest.run(c.name, m.home, m.away, m.homeKey, m.awayKey, m.homeName, m.awayName, worth(m)) }
   }
   db.run('CREATE TABLE team_values (key TEXT PRIMARY KEY, value REAL NOT NULL, form TEXT, gap REAL, league TEXT)')
   const value = db.prepare('INSERT INTO team_values VALUES (?, ?, ?, ?, ?)')

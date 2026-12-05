@@ -13,7 +13,8 @@ data class NowNext(val now: Programme?, val next: Programme?)
 /**
  * A live match's two crests as image URLs, home first; either may be missing. A guide from after live scores also names
  * both teams' short names ("Man Utd"), the match's [key] in [LiveScores.scores] and its 🏆 group [comp]; null in an older guide.
- * [worth]: both squads' value in € millions (a team the server has no value for adds nothing), which ranks Live now.
+ * [worth]: both squads' value in € millions (a team the server has no value for adds nothing), raised for sides off their
+ * squad's script (the server's matchWorth), which ranks Live now.
  * [homeMark] and [awayMark]: what SquadStat's /form says of each side, null when nothing.
  */
 data class Crests(
@@ -62,24 +63,32 @@ class GuideDb private constructor(private val db: SQLiteDatabase) : Closeable {
     }.getOrDefault(emptyMap())
 
     /** Each 🏆 match title's crests (the server's crests table; none in a guide from before it), read once at open. */
-    val crests: Map<String, Crests> = runCatching {
-        db.rawQuery(
-            "SELECT c.title, home, away, home_name, away_name, home_key || '|' || away_key, p.comp FROM crests c LEFT JOIN " +
-                "(SELECT title, MIN(comp) AS comp FROM programmes WHERE comp IS NOT NULL GROUP BY title) p ON p.title = c.title",
-            null,
-        ).use { c ->
-            buildMap { while (c.moveToNext()) put(c.getString(0), crests(c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5), c.getString(6))) }
-        }
-    }.recoverCatching {
-        db.rawQuery("SELECT title, home, away FROM crests", null).use { c ->
-            buildMap { while (c.moveToNext()) put(c.getString(0), Crests(c.getString(1), c.getString(2))) }
-        }
-    }.getOrDefault(emptyMap())
+    val crests: Map<String, Crests> = runCatching { crestRows("c.worth") }
+        .recoverCatching { crestRows("NULL") } // a guide from before the worth column: both squads' value as it is
+        .recoverCatching {
+            db.rawQuery("SELECT title, home, away FROM crests", null).use { c ->
+                buildMap { while (c.moveToNext()) put(c.getString(0), Crests(c.getString(1), c.getString(2))) }
+            }
+        }.getOrDefault(emptyMap())
 
-    private fun crests(home: String?, away: String?, homeName: String?, awayName: String?, key: String?, comp: String?): Crests {
+    /** Each crests row with [worth] (a column, or NULL for none) as its match's worth. */
+    private fun crestRows(worth: String): Map<String, Crests> = db.rawQuery(
+        "SELECT c.title, home, away, home_name, away_name, home_key || '|' || away_key, p.comp, $worth FROM crests c LEFT JOIN " +
+            "(SELECT title, MIN(comp) AS comp FROM programmes WHERE comp IS NOT NULL GROUP BY title) p ON p.title = c.title",
+        null,
+    ).use { c ->
+        buildMap {
+            while (c.moveToNext()) put(
+                c.getString(0),
+                crests(c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5), c.getString(6), if (c.isNull(7)) null else c.getDouble(7)),
+            )
+        }
+    }
+
+    private fun crests(home: String?, away: String?, homeName: String?, awayName: String?, key: String?, comp: String?, worth: Double?): Crests {
         val keys = key?.split('|').orEmpty()
         fun mark(team: String?) = teamMarks[team]?.let { (form, gap, league) -> teamMark(form, gap, league, comp) }
-        return Crests(home, away, homeName, awayName, key, comp, keys.sumOf { teamValues[it] ?: 0.0 }, mark(keys.getOrNull(0)), mark(keys.getOrNull(1)))
+        return Crests(home, away, homeName, awayName, key, comp, worth ?: keys.sumOf { teamValues[it] ?: 0.0 }, mark(keys.getOrNull(0)), mark(keys.getOrNull(1)))
     }
 
     /** What airs on [tvgId] at [nowSec] (null in a gap) and what follows it. */

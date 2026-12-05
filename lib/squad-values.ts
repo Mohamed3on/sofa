@@ -1,5 +1,6 @@
 // What each side of a match is worth: Transfermarkt's squad values for the 100 richest clubs, every top-five-league club
-// and the national teams, from SquadStat (/api/squad-values), plus a bonus for a standout club. The app ranks Live now by them. Form and points gaps move every matchday: kept on disk and read again every 15 minutes, as often as the guide is built (SquadStat edge-caches it, so a read is cheap); a failed read keeps the last.
+// and the national teams, from SquadStat (/api/squad-values); a match is worth both, raised for sides off their squad's
+// script ([matchWorth]). The app ranks Live now by them. Form and points gaps move every matchday: kept on disk and read again every 15 minutes, as often as the guide is built (SquadStat edge-caches it, so a read is cheap); a failed read keeps the last.
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { crestKey, espnTeamKey } from './crests.js'
@@ -16,11 +17,8 @@ const file = () => process.env.SQUAD_VALUES_FILE ?? fileURLToPath(new URL('../.c
  * lists it, and [gap] the points it is above (or below) where its squad's value puts it in its [league]'s table.
  */
 export interface TeamMark { form?: 'top' | 'bottom'; gap?: number; league?: string }
-/** [standouts]: the club's appearances on SquadStat's /form (each lead it holds) and as its league's biggest over- or underperformer. */
-interface Squad extends TeamMark { name: string; value: number; standouts?: number }
-/** What being a standout adds to a club's worth, € millions: once, however many appearances (Le Havre's five made it worth 13 times its squad). */
-const STANDOUT_MILLIONS = 150
-/** Club and national team names → worth in € millions: squad value, plus [STANDOUT_MILLIONS] for a standout. */
+interface Squad extends TeamMark { name: string; value: number }
+/** Club and national team names → squad value in € millions. */
 /** [marks]: clubs' [TeamMark]s by name; none in a file from before them, which is then read again. */
 let kept: { at: number; clubs: Record<string, number>; nations: Record<string, number>; marks?: Record<string, TeamMark> } | null = null
 let loading: Promise<void> | null = null
@@ -47,6 +45,24 @@ export function teamValues(): Record<string, number> {
   const out: Record<string, number> = {}
   for (const [name, key] of keys()) out[key] = kept!.clubs[name] ?? kept!.nations[name]
   return out
+}
+
+/** Each point of the two sides' points gaps together raises a match's worth this much; a side in top form [TOP_FORM], in bottom form [BOTTOM_FORM]. */
+const GAP_BOOST = 0.02
+const TOP_FORM = 0.2
+const BOTTOM_FORM = 0.1
+const MAX_BOOST = 0.5
+
+/**
+ * A match's worth, € millions, which ranks Live now: both squads' value, raised for sides off their squad's script by
+ * [GAP_BOOST] a point of both gaps together (▲9 v ▼12 is 21 points, +42%) and by each side's form on /form (good form
+ * most), at most [MAX_BOOST]. A share, never a sum: a small club's gap must not outweigh a big squad (a flat €150M made
+ * Le Havre's €63M squad outrank Napoli's €425M).
+ */
+export function matchWorth(home: string, away: string, values: Record<string, number>, marks: Record<string, TeamMark>): number {
+  const form = (m?: TeamMark) => m?.form === 'top' ? TOP_FORM : m?.form === 'bottom' ? BOTTOM_FORM : 0
+  const off = [marks[home], marks[away]].reduce((sum, m) => sum + Math.abs(m?.gap ?? 0) * GAP_BOOST + form(m), 0)
+  return ((values[home] ?? 0) + (values[away] ?? 0)) * (1 + Math.min(off, MAX_BOOST))
 }
 
 /** Clubs' [TeamMark]s by the app's team key, as [teamValues] keys them. */
@@ -77,7 +93,7 @@ function keys(): Map<string, string> {
 async function load() {
   try {
     const { clubs, nations } = await getJson<{ clubs?: Squad[]; nations?: Squad[] }>(SOURCE, { timeoutMs: 30_000, retries: 1, headers: { 'User-Agent': 'sofa' } })
-    const byName = (list: Squad[] = []) => Object.fromEntries(list.map((s) => [s.name, Math.round(s.value / 1e6) + (s.standouts ? STANDOUT_MILLIONS : 0)]))
+    const byName = (list: Squad[] = []) => Object.fromEntries(list.map((s) => [s.name, Math.round(s.value / 1e6)]))
     const marks = Object.fromEntries((clubs ?? []).filter((c) => c.form || c.gap).map(({ name, form, gap, league }) => [name, { form, gap, league }]))
     const fresh = { at: Date.now(), clubs: byName(clubs), nations: byName(nations), marks }
     if (Object.keys(fresh.clubs).length < 50) throw new Error(`only ${Object.keys(fresh.clubs).length} clubs`)
