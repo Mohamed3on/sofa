@@ -23,26 +23,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Pinned: this job holds the box's root SSH key.
+      # Pinned: this job holds the box's deploy key.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - run: bun install --frozen-lockfile
 
       - name: Configure SSH
         env:
-          SSH_KEY: ${{ secrets.HETZNER_SSH_KEY }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
         run: |
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           # printf adds the trailing newline OpenSSH needs to parse the key.
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
           ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
 
-      - name: Sync to Hetzner
-        run: SERVER=root@$HOST ./deploy/sync.sh
-
-      - name: Smoke test
-        # Against localhost over SSH (Cloudflare challenges runner IPs): a playlist build
-        # proves the server, the token and the provider all work.
-        run: |
-          ssh "root@$HOST" 'curl -sf --retry 5 --retry-connrefused --retry-delay 2 --max-time 120 \
-            "http://127.0.0.1:8790/api/playlist?t=$(sed -n s/^PLAYLIST_TOKEN=//p /opt/sofa/.env)" | head -c 7' | grep -q '#EXTM3U'
+      # The key may only run app-deploy sofa with this commit: the box fetches it, runs deploy/box.sh
+      # (sync, units, restart) and smoke-tests a playlist build against localhost.
+      - name: Deploy to Hetzner
+        run: ssh "root@$HOST" "$GITHUB_SHA"

@@ -52,7 +52,7 @@ bun install
 SERVER=root@<server-ip> ./deploy/sync.sh
 ```
 
-This copies the server to `/opt/sofa`, installs the systemd units in `deploy/` and starts them. Run the same command again after every change. Check it:
+This has the box fetch the pushed `HEAD` and run `deploy/box.sh`, which copies the server to `/opt/sofa`, installs the systemd units in `deploy/` and starts them. It needs `app-deploy` on the box first (bjj-stats `server/box/app-deploy.sh`, installed to `/usr/local/bin/app-deploy`). Push, then run the same command again after every change. Check it:
 
 ```sh
 ssh root@<server-ip> 'curl -s "http://127.0.0.1:8790/api/playlist?t=<PLAYLIST_TOKEN>" | head -c 200'
@@ -121,7 +121,7 @@ In a fork, `.github/workflows/deploy.yml` deploys the server on every push to `m
 | Secret | For |
 | --- | --- |
 | `SERVER_HOST` | the server's IP or hostname (all workflows) |
-| `HETZNER_SSH_KEY` | a private key for `root@SERVER_HOST` (deploy, probe) |
+| `DEPLOY_SSH_KEY` | a key for `root@SERVER_HOST` that may only run `app-deploy sofa` (`command="/usr/local/bin/app-deploy sofa",restrict` in `authorized_keys`) |
 | `XTREAM_HOST`, `XTREAM_USER`, `XTREAM_PASS` | the probe |
 | `ANDROID_KEYSTORE_B64` (`base64 -i ~/sofa-release.jks`), `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`, `APP_TOKEN`, `APP_SERVER_URL` | the Fire TV build |
 | `APP_DEPLOY_SSH_KEY` | a key for user `sofa-app`, which may only write `/opt/sofa/app/` |
