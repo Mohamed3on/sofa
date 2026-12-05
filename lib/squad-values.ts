@@ -1,12 +1,12 @@
 // What each side of a match is worth: Transfermarkt's squad values for the 100 richest clubs, every top-five-league club
-// and the national teams, from SquadStat (/api/squad-values), plus a bonus for a standout club. The app ranks Live now by them. Form and points gaps move every matchday: kept on disk and read again daily; a failed read keeps the last.
+// and the national teams, from SquadStat (/api/squad-values), plus a bonus for a standout club. The app ranks Live now by them. Form and points gaps move every matchday: kept on disk and read again three times a day; a failed read keeps the last.
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { crestKey, espnTeamKey } from './crests.js'
 import { writeAtomic } from './fs.js'
 import { getJson } from './http.js'
 
-const MAX_AGE_MS = 864e5
+const MAX_AGE_MS = 8 * 3_600_000
 // A browser User-Agent over HTTP/1.1 (Bun's fetch) meets SquadStat's challenge for scraper farms; a plain client name passes.
 const SOURCE = 'https://squadstat.com/api/squad-values'
 const file = () => process.env.SQUAD_VALUES_FILE ?? fileURLToPath(new URL('../.cache/squad-values.json', import.meta.url))
