@@ -106,6 +106,10 @@ class GuideDb private constructor(private val db: SQLiteDatabase) : Closeable {
     fun airingMatches(nowSec: Long): List<Airing> =
         airings("comp IS NOT NULL AND start <= ? AND stop > ?", nowSec.toString(), nowSec.toString())
 
+    /** Matches of a 🏆 competition on at [nowSec] or starting before [untilSec]: Today's, as [airingMatches] is Live now's. */
+    fun dayMatches(nowSec: Long, untilSec: Long): List<Airing> =
+        airings("comp IS NOT NULL AND stop > ? AND start < ?", nowSec.toString(), untilSec.toString())
+
     /**
      * Programmes whose search form contains [norm] (normalized like the server's `norm`), running at
      * [nowSec] or starting within a day of it, in start order — so the running ones come first — at

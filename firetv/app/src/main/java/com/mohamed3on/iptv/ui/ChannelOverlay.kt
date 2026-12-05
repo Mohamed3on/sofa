@@ -131,6 +131,9 @@ import com.mohamed3on.iptv.data.TROPHY
 import com.mohamed3on.iptv.data.shownTitle
 import com.mohamed3on.iptv.data.groupName
 import com.mohamed3on.iptv.data.liveNow
+import com.mohamed3on.iptv.data.SameMatch
+import com.mohamed3on.iptv.data.dayEnd
+import com.mohamed3on.iptv.ui.theme.StatusPill
 import com.mohamed3on.iptv.data.prepareSearch
 import com.mohamed3on.iptv.data.search
 import com.mohamed3on.iptv.data.searchNorm
@@ -187,6 +190,10 @@ private data object SearchSource : Source {
 private data object LiveSource : Source {
     override val key = "live"
 }
+/** The day's 🏆 matches, on now or still to come, one row each, biggest first. */
+private data object TodaySource : Source {
+    override val key = "today"
+}
 private data object MoviesSource : Source {
     override val key = "movies"
 }
@@ -218,6 +225,10 @@ private class MatchEnd(head: MatchItem) : Item {
 }
 private class LiveItem(val entry: LiveEntry) : Item {
     override val key = entry.programme?.let { "m|${it.start}|${entry.title}" } ?: "s|${entry.via.name}"
+}
+/** A match of the day: OK tunes its best channel, on now or before kick-off. */
+private class TodayItem(val entry: LiveEntry) : Item {
+    override val key = "d|${entry.programme!!.start}|${entry.title}"
 }
 private data object SlotsHeading : Item {
     override val key = "slots"
@@ -253,10 +264,11 @@ private data class Note(val title: String, val hint: String? = null) : Item {
 }
 
 private val Item.height get() = if (this is ChannelItem && compact) FEED_ROW_HEIGHT else ROW_HEIGHT
-private val Item.focusable get() = this is ChannelItem || this is LiveItem || this is HitItem || this is TitleItem
+private val Item.focusable get() = this is ChannelItem || this is LiveItem || this is TodayItem || this is HitItem || this is TitleItem
 private val Item.target get() = when (this) {
     is ChannelItem -> channel
     is LiveItem -> entry.tune
+    is TodayItem -> entry.tune
     is HitItem -> hit.tune
     else -> null
 }
@@ -284,7 +296,7 @@ private fun MutableList<Item>.addMatch(match: LiveEntry, known: Set<String>) {
  * what was [found] (nothing more while the first search runs): channels by name, then programmes, then the
  * [films] and shows of that name, each under its title only when it has rows.
  */
-private fun itemsOf(source: Source, feed: Feed, live: LiveNow?, typed: Boolean, found: SearchResults?, films: List<Movie>, known: Set<String>): List<Item>? = when (source) {
+private fun itemsOf(source: Source, feed: Feed, live: LiveNow?, today: List<LiveEntry>?, typed: Boolean, found: SearchResults?, films: List<Movie>, known: Set<String>): List<Item>? = when (source) {
     SearchSource -> buildList {
         add(SearchBoxItem)
         when {
@@ -320,6 +332,7 @@ private fun itemsOf(source: Source, feed: Feed, live: LiveNow?, typed: Boolean, 
         }
     }
     is GroupSource -> feed.channelsIn(source.name).map(::ChannelItem)
+    TodaySource -> today?.map(::TodayItem)
     MoviesSource -> listOf(Note("Films and shows, best rated first, from IPTV and Debrid", "Press OK to browse"))
     LiveSource -> live?.let {
         buildList {
@@ -448,6 +461,7 @@ fun ChannelOverlay(
             when (s) {
                 is GroupSource -> feed.groups.indexOf(s.name)
                 MoviesSource -> -1
+                TodaySource -> -2
                 LiveSource -> -3
                 SearchSource -> -4
             }
@@ -531,8 +545,20 @@ fun ChannelOverlay(
             live?.matches.orEmpty().mapNotNullTo(HashSet()) { m -> m.programme?.title?.takeIf { crests[it].stateIn(scores.value) != null } }
         }
     }
-    val items = remember(source, feed, live.takeIf { source == LiveSource || source == SearchSource }, typed, found.takeIf { source == SearchSource }, films.takeIf { source == SearchSource }, known) {
-        itemsOf(source, feed, live, typed, found, films, known)
+    // Today's matches, worked out only while Today is on screen: the whole day's rows cost more than Live now's.
+    var today by remember { mutableStateOf<List<LiveEntry>?>(null) }
+    val inToday = source == TodaySource
+    LaunchedEffect(feed, guide, open, inToday) {
+        if (!open || !inToday) return@LaunchedEffect
+        snapshotFlow { clock.value }.collectLatest { now ->
+            today = withContext(Dispatchers.IO) {
+                val airing = if (guide == null) emptyList() else runCatching { guide.dayMatches(now, dayEnd(now)) }.getOrNull()
+                airing?.let { feed.liveNow(it, guide?.crests.orEmpty(), now, scores.value).matches }
+            } ?: return@collectLatest
+        }
+    }
+    val items = remember(source, feed, live.takeIf { source == LiveSource || source == SearchSource }, today.takeIf { inToday }, typed, found.takeIf { source == SearchSource }, films.takeIf { source == SearchSource }, known) {
+        itemsOf(source, feed, live, today, typed, found, films, known)
     }
 
     // Now/next for the whole shown group in one query, off the main thread, again each minute; then
@@ -695,14 +721,15 @@ fun ChannelOverlay(
                 val info = groupsState.layoutInfo
                 if (info.totalItemsCount == 0) return@repeat
                 if (info.visibleItemsInfo.none { it.key == source.key }) {
-                    // The update row (U12) and Search come first, then Live now, Movies & Shows, then the groups.
+                    // The update row (U12) and Search come first, then Live now, Today, Movies & Shows, then the groups.
                     val libraries = if (onLibrary != null) 1 else 0
-                    val first = info.totalItemsCount - feed.groups.size - 1 - libraries
+                    val first = info.totalItemsCount - feed.groups.size - 2 - libraries
                     val at = when (source) {
                         SearchSource -> first - 1
                         LiveSource -> first
-                        MoviesSource -> first + 1
-                        is GroupSource -> first + 1 + libraries + feed.groups.indexOf(source.name)
+                        TodaySource -> first + 1
+                        MoviesSource -> first + 2
+                        is GroupSource -> first + 2 + libraries + feed.groups.indexOf(source.name)
                     }
                     groupsState.scrollToItem((at - 2).coerceAtLeast(0))
                 } else {
@@ -888,6 +915,16 @@ fun ChannelOverlay(
                             modifier = groupMotion(),
                         )
                     }
+                    item(key = TodaySource.key) {
+                        GroupRow(
+                            "Today",
+                            marked = source == TodaySource && inChannels,
+                            focus = if (source == TodaySource) groupFocus else null,
+                            onFocused = { show(TodaySource); groupKey = TodaySource.key; wantChannels = false },
+                            onClick = { enterChannels() },
+                            modifier = groupMotion(),
+                        )
+                    }
                     if (onLibrary != null) item(key = MoviesSource.key) {
                         GroupRow(
                             LibraryKind.Movies.title,
@@ -1033,7 +1070,11 @@ fun ChannelOverlay(
             when {
                 list == null -> {}
                 list.isEmpty() -> Box(Modifier.padding(top = Space.safeY)) {
-                    if (source == LiveSource) Empty("No matches on right now", "Matches appear here when they kick off.") else Empty("Nothing in this group right now")
+                    when (source) {
+                        LiveSource -> Empty("No matches on right now", "Matches appear here when they kick off.")
+                        TodaySource -> Empty("No more matches today")
+                        else -> Empty("Nothing in this group right now")
+                    }
                 }
                 else -> CompositionLocalProvider(LocalBringIntoViewSpec provides if (source == LiveSource) clearOfHeader else keepClear) {
                     LazyColumn(
@@ -1083,6 +1124,14 @@ fun ChannelOverlay(
                                     LiveRow(
                                         item.entry, clock, playing = on, watchHint = watchHint && on, focus = focus, onFocused = onFocused,
                                         onClick = { choose(item.entry.tune, live?.contextFor(item.entry.tune)) },
+                                    )
+                                }
+                                is TodayItem -> {
+                                    val on = item.entry.tune.family == current?.family
+                                    // Up/Down full screen then walk this match's channels, else the channel's group.
+                                    TodayRow(
+                                        item.entry, clock, playing = on, watchHint = watchHint && on, focus = focus, onFocused = onFocused,
+                                        onClick = { choose(item.entry.tune, item.entry.alsoOn.takeIf { it.isNotEmpty() }?.let { SameMatch(listOf(item.entry.tune) + it) }) },
                                     )
                                 }
                                 NoMatches -> Text("No matches on right now", style = Type.body, modifier = Modifier.padding(horizontal = Space.m, vertical = Space.m))
@@ -1465,6 +1514,35 @@ private fun LiveRow(entry: LiveEntry, clock: State<Long>, playing: Boolean, watc
                 Badges(entry.tune.badges)
             }
             if (programme != null) Progress(programme, clock)
+        }
+        LastLine(watchHint) { LiveComp(entry) }
+    }
+}
+
+/**
+ * A match of the day, as Live now's rows read: the match line (kick-off time, or the minute and score once it is on;
+ * crests, names, form and points badges), then the channel OK tunes, then the competition. A match the scoreboards
+ * don't know shows the guide's start time, or LIVE once it is on.
+ */
+@Composable
+private fun TodayRow(entry: LiveEntry, clock: State<Long>, playing: Boolean, watchHint: Boolean, focus: FocusRequester?, onFocused: () -> Unit, onClick: () -> Unit) {
+    val programme = entry.programme!!
+    val match = matchOf(programme.title)
+    val channel = remember(entry.tune.name) { displayName(entry.tune.name) }
+    val kickoff = remember(programme.start) { clockTime(programme.start) }
+    RowFrame(entry.tune, focus, onFocused, onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            if (playing) PlayingDot()
+            if (match != null) MatchLine(match, Type.headline, Modifier.weight(1f, fill = false))
+            else {
+                if (programme.start <= clock.value) LiveMark() else StatusPill(kickoff, Palette.textSecondary)
+                MatchCrests(programme.title)
+                FitText(entry.title, style = Type.headline)
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+            FitText(if (entry.alsoOn.isNotEmpty()) "$channel · +${entry.alsoOn.size} more" else channel, style = Type.body, modifier = Modifier.weight(1f, fill = false))
+            Badges(entry.tune.badges)
         }
         LastLine(watchHint) { LiveComp(entry) }
     }

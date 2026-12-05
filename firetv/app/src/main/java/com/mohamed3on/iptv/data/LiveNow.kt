@@ -100,6 +100,17 @@ private fun importance(m: LiveEntry, crests: Map<String, Crests>, scores: Map<St
     return c.worth * if (exciting) 1.5 else 1.0
 }
 
+/**
+ * Where Today ends: 04:00 local, as a TV day does, so a late kick-off abroad is still tonight's. Before 04:00 it is
+ * that morning's 04:00, the end of the night still running.
+ */
+fun dayEnd(nowSec: Long): Long {
+    val now = java.time.Instant.ofEpochSecond(nowSec).atZone(java.time.ZoneId.systemDefault())
+    val four = now.toLocalDate().atTime(DAY_ENDS_AT, 0).atZone(now.zone)
+    return (if (now.isBefore(four)) four else four.plusDays(1)).toEpochSecond()
+}
+private const val DAY_ENDS_AT = 4
+
 /** How long a finished match stays in Live now (last), from when the app first saw its full time; then [finishedAt] by its key. */
 private const val FINISHED_FOR = 15 * 60L
 private val finishedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
