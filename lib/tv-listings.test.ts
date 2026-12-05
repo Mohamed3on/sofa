@@ -44,6 +44,13 @@ describe('TV listings', () => {
     expect([...placed[0].ids]).toEqual(['pl.c'])
   })
 
+  test('"TV+" is another channel than "TV"', () => {
+    const ch = (streamId: number, name: string, tvgId: string): Channel => ({ streamId, name, logo: '', tvgId, group: '🌍 NL', isEventSlot: false, q: 4 })
+    const placed = placeListings([ch(1, 'PLAY+: VIAPLAY TV ᴿᴬᵂ', 'nl.tv'), ch(2, 'NL: VIAPLAY TV+ ᴿᴬᵂ', 'nl.tvplus')],
+      [{ home: '🌍 NL', listings: parseListings(page('05-12-2026', '20:45', 'Ligue 1', 'AS Monaco - Angers SCO', ['Viaplay TV+']), 'Europe/Amsterdam') }])
+    expect([...placed[0].ids]).toEqual(['nl.tvplus'])
+  })
+
   test('a listed match goes into its channels\' guides; one the site gives other channels comes out', () => {
     const ch = (streamId: number, name: string, tvgId: string, group: string): Channel => ({ streamId, name, logo: '', tvgId, group, isEventSlot: false, q: 4 })
     const channels = [ch(1, 'ES: MOVISTAR LALIGA ʰᵉᵛᶜ', 'mlaliga.es', '🇪🇸 Spanish Sports'), ch(2, 'VIP: LALIGA TV ᴿᴬᵂ', 'laligatv', '🏴 Sky Sports & UK Sports'),
