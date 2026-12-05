@@ -428,15 +428,23 @@ fun ChannelOverlay(
     // on the last one at once (Left lands on Live now), and the rows never empty under focus. Emptied, focus was lost
     // for good: the guide downloaded just after launch swapped in while the list stood open on Live now.
     var live by remember { mutableStateOf<LiveNow?>(null) }
+    // Today's matches, worked out with Live now's, so its rows are ready before focus reaches it: worked out only once
+    // Today showed, its column stood empty while a cold first run (the day's guide rows, grouped and ranked) went by.
+    var today by remember { mutableStateOf<List<LiveEntry>?>(null) }
     LaunchedEffect(feed, guide, open) {
         if (!open) return@LaunchedEffect
         snapshotFlow { clock.value }.collectLatest { now ->
             // The guide can be swapped (and the old file closed) mid-read after a download: keep what is shown.
+            val crests = guide?.crests.orEmpty()
             live = withContext(Dispatchers.IO) {
                 val airing = if (guide == null) emptyList() else runCatching { guide.airingMatches(now) }.getOrNull()
                 // With the guide's crests, as the player's Live now: one match titled in two languages that share no
                 // word ("Germany vs Netherlands", "Tyskland - Nederland") is then one row, not two.
-                airing?.let { feed.liveNow(it, guide?.crests.orEmpty(), now, scores.value) }
+                airing?.let { feed.liveNow(it, crests, now, scores.value) }
+            } ?: return@collectLatest
+            today = withContext(Dispatchers.IO) {
+                val airing = if (guide == null) emptyList() else runCatching { guide.dayMatches(now, dayEnd(now)) }.getOrNull()
+                airing?.let { feed.liveNow(it, crests, now, scores.value).matches }
             } ?: return@collectLatest
         }
     }
@@ -545,18 +553,7 @@ fun ChannelOverlay(
             live?.matches.orEmpty().mapNotNullTo(HashSet()) { m -> m.programme?.title?.takeIf { crests[it].stateIn(scores.value) != null } }
         }
     }
-    // Today's matches, worked out only while Today is on screen: the whole day's rows cost more than Live now's.
-    var today by remember { mutableStateOf<List<LiveEntry>?>(null) }
     val inToday = source == TodaySource
-    LaunchedEffect(feed, guide, open, inToday) {
-        if (!open || !inToday) return@LaunchedEffect
-        snapshotFlow { clock.value }.collectLatest { now ->
-            today = withContext(Dispatchers.IO) {
-                val airing = if (guide == null) emptyList() else runCatching { guide.dayMatches(now, dayEnd(now)) }.getOrNull()
-                airing?.let { feed.liveNow(it, guide?.crests.orEmpty(), now, scores.value).matches }
-            } ?: return@collectLatest
-        }
-    }
     val items = remember(source, feed, live.takeIf { source == LiveSource || source == SearchSource }, today.takeIf { inToday }, typed, found.takeIf { source == SearchSource }, films.takeIf { source == SearchSource }, known) {
         itemsOf(source, feed, live, today, typed, found, films, known)
     }
