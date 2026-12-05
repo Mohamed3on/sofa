@@ -91,8 +91,9 @@ fun Feed.liveNow(
  * match, in its last [FINISHED_FOR], is worth nothing.
  */
 private fun importance(m: LiveEntry, crests: Map<String, Crests>, scores: Map<String, MatchState>): Double {
-    val c = crests[m.programme!!.title] ?: return 0.0
-    val state = c.key?.let(scores::get)
+    val guide = crests[m.programme!!.title] ?: return 0.0
+    val state = guide.key?.let(scores::get)
+    val c = guide.live(state)
     if (state?.state == "post") return 0.0
     val s = state?.takeIf { it.state == "in" }
     val minute = s?.clock?.takeWhile(Char::isDigit)?.toIntOrNull() ?: 0 // "HT" is no minute

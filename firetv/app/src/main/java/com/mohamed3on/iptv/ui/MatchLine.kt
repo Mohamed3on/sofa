@@ -24,6 +24,7 @@ import com.mohamed3on.iptv.data.Channel
 import com.mohamed3on.iptv.data.Crests
 import com.mohamed3on.iptv.data.MatchState
 import com.mohamed3on.iptv.data.TeamMark
+import com.mohamed3on.iptv.data.live
 import com.mohamed3on.iptv.ui.theme.FitText
 import com.mohamed3on.iptv.ui.theme.Palette
 import com.mohamed3on.iptv.ui.theme.Space
@@ -50,7 +51,7 @@ internal fun Crests?.stateIn(scores: Map<String, MatchState>): MatchState? = thi
 fun matchOf(title: String?): Match? {
     val crests = title?.let { LocalCrests.current[it] } ?: return null
     val state = crests.stateIn(LocalScores.current.value) ?: return null
-    return remember(crests, state) { Match(crests, state) }
+    return remember(crests, state) { Match(crests.live(state), state) }
 }
 
 /** The minute in live red, half time in amber, full time quiet, kick-off neutral. */

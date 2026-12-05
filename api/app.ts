@@ -3,7 +3,8 @@
 // header) and owns their caching and errors.
 // GET /api/app/channels?t=TOKEN — groups, channels, feed families, badges and both provider fronts.
 // GET /api/app/guide?t=TOKEN — the guide as a gzip SQLite file the stick opens without parsing.
-// GET /api/app/matches?t=TOKEN — today's football scores and match clocks, by "home_key|away_key" (the guide's crests table).
+// GET /api/app/matches?t=TOKEN — today's football scores and match clocks, by "home_key|away_key" (the guide's crests table),
+// with each match's worth and its sides' SquadStat badges as they are now (the guide's copy can be hours old).
 // GET /api/app/movies?t=TOKEN — the on-demand library: 4K movies, UFC replays and Blu-ray films.
 // GET /api/app/vod-search?t=TOKEN&q=… — films across the provider's whole catalogue.
 // GET /api/app/version, /api/app/apk, /api/app/dm, /api/app/dm30 ?t=TOKEN — the latest build and its dex metadata (the
@@ -64,7 +65,18 @@ export async function guide() {
   return new Response(body, { headers: { 'Content-Type': 'application/gzip' } })
 }
 
-export const matches = () => liveMatches()
+/**
+ * Today's scores, each with what ranks and badges it now: [worth] both sides' value in € millions, [homeMark] and
+ * [awayMark] their form and points gap. The app polls this every 30 s, which also keeps SquadStat's numbers read
+ * every 15 minutes ([teamValues] reads them again when due), so a change reaches Live now within a minute or two.
+ */
+export async function matches() {
+  const [scores, values, marks] = [await liveMatches(), teamValues(), teamMarks()]
+  return Object.fromEntries(Object.entries(scores).map(([key, m]) => {
+    const [home, away] = key.split('|')
+    return [key, { ...m, worth: (values[home] ?? 0) + (values[away] ?? 0), homeMark: marks[home], awayMark: marks[away] }]
+  }))
+}
 
 // Builds live in app/, which deploys never touch, at fixed paths never taken from the request.
 // No file extension in the route, so Cloudflare never caches the APK.

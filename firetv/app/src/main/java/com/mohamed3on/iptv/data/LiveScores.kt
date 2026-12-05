@@ -13,9 +13,18 @@ import kotlinx.serialization.json.Json
 /**
  * A football match as ESPN's scoreboard has it (/api/app/matches): home and away score, [state] "pre", "in" or "post",
  * and the [clock] shown for it: the minute in play ("67'", "90'+6'"), "HT", "FT", or the kick-off time ("21:00").
+ * [worth], [homeMark] and [awayMark] are SquadStat's as they are now, ahead of the guide's copy ([Crests.live]); null
+ * from a box before them.
  */
 @Serializable
-data class MatchState(val hs: Int, @SerialName("as") val away: Int, val state: String, val clock: String)
+data class MatchState(
+    val hs: Int, @SerialName("as") val away: Int, val state: String, val clock: String,
+    val worth: Double? = null, val homeMark: SideMark? = null, val awayMark: SideMark? = null,
+)
+
+/** A side's SquadStat badges as the box sends them: form "top" or "bottom", the points [gap] and the [league] it is in. */
+@Serializable
+data class SideMark(val form: String? = null, val gap: Double? = null, val league: String? = null)
 
 /** Today's scores by "homeKey|awayKey" (the guide's crests table), from the box every 30 s while [poll] runs. */
 class LiveScores(private val server: SofaServer) {

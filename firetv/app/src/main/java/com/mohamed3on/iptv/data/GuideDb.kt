@@ -28,6 +28,19 @@ data class Crests(
  */
 data class TeamMark(val form: Int, val gap: Int?)
 
+/** A side's badges in a match of [comp]: its gap only when [league] is that competition ("🏆 Premier League" is "Premier League"). */
+internal fun teamMark(form: String?, gap: Int?, league: String?, comp: String?): TeamMark? = TeamMark(
+    form = when (form) { "top" -> 1; "bottom" -> -1; else -> 0 },
+    gap = gap?.takeIf { league != null && comp?.removePrefix("🏆")?.trim() == league },
+).takeIf { it.form != 0 || it.gap != null }
+
+/** These crests with the worth and badges [state] brings from the box now, when it has them; the guide's copy can be hours old. */
+fun Crests.live(state: MatchState?): Crests {
+    if (state?.worth == null) return this
+    fun mark(m: SideMark?) = m?.let { teamMark(it.form, it.gap?.toInt(), it.league, comp) }
+    return copy(worth = state.worth, homeMark = mark(state.homeMark), awayMark = mark(state.awayMark))
+}
+
 /**
  * A guide entry on [tvgId] (a live match, or a search hit); [norm] is the server's search form of its
  * title and [comp] the 🏆 group of the live match it names (the server decides, with the 🏆 groups' own rules).
@@ -65,13 +78,7 @@ class GuideDb private constructor(private val db: SQLiteDatabase) : Closeable {
 
     private fun crests(home: String?, away: String?, homeName: String?, awayName: String?, key: String?, comp: String?): Crests {
         val keys = key?.split('|').orEmpty()
-        // A gap counts in its own league's matches: "🏆 Premier League" is SquadStat's "Premier League".
-        fun mark(team: String?) = teamMarks[team]?.let { (form, gap, league) ->
-            TeamMark(
-                form = when (form) { "top" -> 1; "bottom" -> -1; else -> 0 },
-                gap = gap?.takeIf { league != null && comp?.removePrefix("🏆")?.trim() == league },
-            ).takeIf { it.form != 0 || it.gap != null }
-        }
+        fun mark(team: String?) = teamMarks[team]?.let { (form, gap, league) -> teamMark(form, gap, league, comp) }
         return Crests(home, away, homeName, awayName, key, comp, keys.sumOf { teamValues[it] ?: 0.0 }, mark(keys.getOrNull(0)), mark(keys.getOrNull(1)))
     }
 
