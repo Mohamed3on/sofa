@@ -10,6 +10,8 @@
     <!-- Voice search on Google TV: the app's own dictation (Search.kt). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Android 12+: the app updates itself with no confirm screen (Updater.installQuietly). -->
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <!-- Lets the app reopen itself after an update (UpdatedReceiver); granted over adb, Fire OS has no UI for it. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Lets VoiceFix switch the Fire TV keyboard off and on once per boot; granted over adb. -->

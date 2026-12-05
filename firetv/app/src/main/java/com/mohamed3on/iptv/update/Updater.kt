@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -132,42 +133,74 @@ class Updater(
             )
             return
         }
-        scope.launch(Dispatchers.IO) {
-            runCatching {
-                val installer = pm.packageInstaller
-                val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-                    .apply { setAppPackageName(context.packageName) }
-                val id = installer.createSession(params)
-                installer.openSession(id).use { session ->
-                    session.openWrite("base.apk", 0, update.apk.length()).use { out ->
-                        update.apk.inputStream().use { it.copyTo(out) }
+        scope.launch(Dispatchers.IO) { commit(update, quiet = false, relaunch = true) }
+    }
+
+    /**
+     * Android 12 and up (the TV), with installs allowed: an app may update itself there with no confirm screen. Android 11
+     * (the stick) always asks, so there the Update row stays the way.
+     */
+    val quiet get() = sdk >= Build.VERSION_CODES.S && context.packageManager.canRequestPackageInstalls()
+
+    /**
+     * Installs the ready update with no confirm screen ([quiet] only): from the on-screen countdown, which reopens the app
+     * after ([relaunch]), or once it is out of sight, which doesn't. A check still running is waited for, and nothing
+     * installs once [still] says no (the app back on screen).
+     */
+    suspend fun installQuietly(relaunch: Boolean, still: () -> Boolean = { true }) {
+        if (!quiet) return
+        check()
+        lock.withLock {}
+        val update = _ready.value ?: return
+        if (!still()) return
+        withContext(Dispatchers.IO) { commit(update, quiet = true, relaunch = relaunch) }
+    }
+
+    /** Hands [update] to a PackageInstaller session; [quiet] asks for no confirm screen; [relaunch] reopens the app after. */
+    private fun commit(update: UpdateReady, quiet: Boolean, relaunch: Boolean) {
+        runCatching {
+            val pm = context.packageManager
+            val installer = pm.packageInstaller
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                setAppPackageName(context.packageName)
+                if (quiet && sdk >= Build.VERSION_CODES.S) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            }
+            val id = installer.createSession(params)
+            installer.openSession(id).use { session ->
+                session.openWrite("base.apk", 0, update.apk.length()).use { out ->
+                    update.apk.inputStream().use { it.copyTo(out) }
+                    session.fsync(out)
+                }
+                // Named after the APK, so the platform pairs them; gone after a failed install (InstallReceiver).
+                update.dm?.takeIf { it.exists() }?.let { dm ->
+                    session.openWrite("base.dm", 0, dm.length()).use { out ->
+                        dm.inputStream().use { it.copyTo(out) }
                         session.fsync(out)
                     }
-                    // Named after the APK, so the platform pairs them; gone after a failed install (InstallReceiver).
-                    update.dm?.takeIf { it.exists() }?.let { dm ->
-                        session.openWrite("base.dm", 0, dm.length()).use { out ->
-                            dm.inputStream().use { it.copyTo(out) }
-                            session.fsync(out)
-                        }
-                    }
-                    val callback = PendingIntent.getBroadcast(
-                        context, id, Intent(context, InstallReceiver::class.java),
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
-                    )
-                    File(context.filesDir, RELAUNCH).createNewFile()
-                    session.commit(callback.intentSender)
                 }
-            }.onFailure { Log.w(TAG, "install session failed: ${it.javaClass.simpleName}") }
-        }
+                val callback = PendingIntent.getBroadcast(
+                    context, id, Intent(context, InstallReceiver::class.java).putExtra(AWAY, quiet && !relaunch),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                )
+                if (relaunch) File(context.filesDir, RELAUNCH).createNewFile()
+                Log.i(TAG, "installing ${update.versionName}${if (quiet) " quietly" else ""}")
+                session.commit(callback.intentSender)
+            }
+        }.onFailure { Log.w(TAG, "install session failed: ${it.javaClass.simpleName}") }
     }
 }
 
-/** The PackageInstaller session's result: opens the system confirm screen when it asks for one. */
+/** The PackageInstaller session's result: opens the system confirm screen when it asks for one, unless the app is out of sight. */
 class InstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
+                // Out of sight, a confirm screen would open over standby or another app: the Update row stays instead.
+                if (intent.getBooleanExtra(AWAY, false)) {
+                    Log.w(TAG, "an install out of sight asked to be confirmed")
+                    return
+                }
                 val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
                 context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
@@ -198,3 +231,4 @@ class UpdatedReceiver : BroadcastReceiver() {
 private const val TAG = "Updater"
 private const val DM = "update.dm"
 private const val RELAUNCH = "relaunch-after-update"
+private const val AWAY = "away"

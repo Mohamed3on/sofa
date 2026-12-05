@@ -104,6 +104,15 @@ import kotlinx.coroutines.withTimeoutOrNull
 import com.mohamed3on.iptv.data.liveNow
 import com.mohamed3on.iptv.data.resolve
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxWidth
+import com.mohamed3on.iptv.ui.CountdownButton
+import com.mohamed3on.iptv.ui.theme.material
+import com.mohamed3on.iptv.update.UpdateReady
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 
@@ -118,6 +127,13 @@ class MainActivity : ComponentActivity() {
     /** How the main player's stream is doing (health dot, info view); null when there is nothing to say. */
     private val health = MutableStateFlow<Health?>(null)
     private val telemetry get() = graph.telemetry
+    /** A ready update counting down on screen (the TV): it installs at the end or on OK, and Sofa reopens; Back puts it off. */
+    private val offer = MutableStateFlow<UpdateReady?>(null)
+    private var countdown: Job? = null
+    /** The build Back put off: it installs once Sofa is out of sight ([onStop]), never counting down again. */
+    private var putOff = 0L
+    /** The key that answered the countdown: its release goes no further (OK acts on release in the player). */
+    private var answered: Int? = null
     /** Past the first start: onCreate already asked for the last screen. */
     private var restarted = false
 
@@ -155,10 +171,11 @@ class MainActivity : ComponentActivity() {
             val idleState = idleWatch?.state?.collectAsState()?.value
             val liveQuality by live.collectAsState()
             val streamHealth by health.collectAsState()
+            val update by offer.collectAsState()
             IptvTheme(reducedMotion = Motion.reducedMotion(this)) {
                 CompositionLocalProvider(LocalIdleWatch provides idleWatch) {
                     Box(semantics) {
-                        Root(state, playing, shown?.audio, surface, shape, tiles, liveQuality, streamHealth, idleState, onRetry = { graph.scope.launch { sync.retry() } })
+                        Root(state, playing, shown?.audio, surface, shape, tiles, liveQuality, streamHealth, idleState, update, onRetry = { graph.scope.launch { sync.retry() } })
                     }
                 }
             }
@@ -168,6 +185,21 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 // A newer build downloads in the background and waits as "Update ready" in the list (R15, R16).
                 graph.scope.launch { graph.updater.check() }
+                // On the TV it then counts down on screen and installs itself; the stick keeps the Update row.
+                launch {
+                    graph.updater.ready.collect { update ->
+                        if (update == null || update.versionCode == putOff || !graph.updater.quiet || countdown?.isActive == true) return@collect
+                        countdown = launch {
+                            try {
+                                offer.value = update
+                                delay(UPDATE_COUNTDOWN_MS)
+                                updateNow()
+                            } finally {
+                                offer.value = null
+                            }
+                        }
+                    }
+                }
                 // The favourites, places and the rest changed on the owner's other device since (StateSync).
                 graph.scope.launch { graph.prefs.sync() }
                 sync.refresh(30.minutes, 1.hours)
@@ -241,6 +273,26 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** The countdown's update, now: Sofa closes for the install and reopens on the channel. */
+    private fun updateNow() {
+        offer.value = null
+        graph.scope.launch { graph.updater.installQuietly(relaunch = true) }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        onScreen++
+    }
+
+    // Out of sight (standby, another app), a ready update installs without asking (the TV), and Sofa stays closed. Asked
+    // of every Sofa screen, not this one: Back leaves this activity for good, and a relaunch is a new one.
+    override fun onStop() {
+        super.onStop()
+        onScreen--
+        if (isChangingConfigurations) return
+        graph.scope.launch { graph.updater.installQuietly(relaunch = false) { onScreen == 0 } }
     }
 
     // firetv/check.sh opens screens with `am start --activity-single-top --es open <target>`.
@@ -333,6 +385,21 @@ class MainActivity : ComponentActivity() {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) press()
             return true
         }
+        // The update countdown: OK updates now, Back puts it off; each key's release goes no further.
+        if (event.action == KeyEvent.ACTION_UP && event.keyCode == answered) {
+            answered = null
+            return true
+        }
+        offer.value?.let { update ->
+            val ok = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER
+            if (!ok && event.keyCode != KeyEvent.KEYCODE_BACK) return@let
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                answered = event.keyCode
+                countdown?.cancel()
+                if (ok) updateNow() else putOff = update.versionCode
+            }
+            return true
+        }
         val watch = idle.value ?: return super.dispatchKeyEvent(event)
         val down = event.action == KeyEvent.ACTION_DOWN
         when (watch.state.value) {
@@ -374,6 +441,7 @@ private fun Root(
     live: Pair<Int, LiveQuality>?,
     health: Health?,
     idle: Idle?,
+    update: UpdateReady?,
     onRetry: () -> Unit,
 ) {
     when (state) {
@@ -397,6 +465,41 @@ private fun Root(
                     else -> {}
                 }
             }
+            // In the corner the next episode's card takes, as that one is: it fades in and out.
+            AnimatedContent(
+                targetState = update,
+                transitionSpec = { fadeIn(Motion.panel()) togetherWith fadeOut(Motion.panel()) },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(Space.safe),
+                label = "update",
+            ) { shown -> if (shown != null) UpdateCard(shown) }
+        }
+    }
+}
+
+/** Sofa activities started and not yet stopped: none while the app is out of sight. */
+@Volatile private var onScreen = 0
+
+/** How long a ready update counts down on screen before it installs. */
+private const val UPDATE_COUNTDOWN_MS = 10_000L
+private val UPDATE_CARD_WIDTH = 400.dp
+
+/**
+ * A ready update, as the next episode's card counts down: its version, then Update now draining over the countdown, and
+ * that Back waits until Sofa is closed. MainActivity takes the keys.
+ */
+@Composable
+private fun UpdateCard(update: UpdateReady) {
+    val drain = remember(update) { Animatable(0f) }
+    LaunchedEffect(update) { drain.animateTo(1f, tween(UPDATE_COUNTDOWN_MS.toInt(), easing = LinearEasing)) }
+    Column(Modifier.width(UPDATE_CARD_WIDTH).material().padding(Space.l), verticalArrangement = Arrangement.spacedBy(Space.l)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.l), verticalAlignment = Alignment.CenterVertically) {
+            Mark(size = 40.dp)
+            Text("Sofa ${update.versionName}", style = Type.headline)
+        }
+        CountdownButton("Update now", { drain.value }, Modifier.fillMaxWidth())
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.s), verticalAlignment = Alignment.CenterVertically) {
+            KeyCap("Back")
+            Text("Update when Sofa is closed", style = Type.caption)
         }
     }
 }

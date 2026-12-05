@@ -853,7 +853,7 @@ private fun NextCard(next: NextUp, drain: () -> Float, modifier: Modifier = Modi
  * over a dimmer light, so its ink label reads all the way.
  */
 @Composable
-private fun CountdownButton(label: String, drain: () -> Float, modifier: Modifier = Modifier) {
+internal fun CountdownButton(label: String, drain: () -> Float, modifier: Modifier = Modifier) {
     Text(
         label,
         style = Type.headline.copy(color = Palette.ink, textAlign = TextAlign.Center),
