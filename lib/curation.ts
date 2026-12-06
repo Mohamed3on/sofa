@@ -922,19 +922,28 @@ async function pullCuratedChannels(cfg: XtreamConfig): Promise<Channel[]> {
   // collapses a channel's parallel feed families (8K/NM/BE/UHD × RAW/HEVC/HD) onto
   // one id — so the untagged copies inherit whichever real broadcaster id the
   // provider put on one of them, and myepg's guide lights up all of them.
-  const sibKey = (c: Channel) => `${c.group}|${epgExactNorm(c.name)}`
-  const sibId = new Map<string, string>()
+  // Quality words aside ("SKY INTER 4K" is "SKY INTER HEVC"'s channel), but a twin's id is never another
+  // country's: the kids group's "DE: CARTOON NETWORK" is not CartoonNetwork.ru. Two letters are a country
+  // only where the id's country is one of the prefixes too ("TK:" and "NM:" are feed families, .ae and .qa no prefix).
+  const sibKey = (c: Channel) => `${c.group}|${epgFuzzyTokens(epgExactNorm(c.name))}`
+  const prefixOf = (name: string) => name.match(/^([A-Z]{2})\s*:/)?.[1].toLowerCase()
+  const prefixes = new Set(channels.map((c) => prefixOf(c.name)))
+  const fits = (id: string, name: string) => {
+    const [country, idCountry] = [prefixOf(name), epgCountry(id)]
+    return !country || !prefixes.has(idCountry) || idCountry === country
+  }
+  const sibIds = new Map<string, string[]>()
   // In the provider's order, not the quality order the buckets are now in: a new reading must not change a channel's id.
   for (const { c } of [...byBucket.values()].flat().toSorted((a, b) => a.idx - b.idx || a.c.streamId - b.c.streamId)) {
     if (!isRegular(c)) continue
     const k = sibKey(c)
-    if (k && !sibId.has(k)) sibId.set(k, c.tvgId)
+    ;(sibIds.get(k) ?? sibIds.set(k, []).get(k)!).push(c.tvgId)
   }
   for (const c of channels) {
     if (c.isEventSlot || c.tvgId) continue
     const k = sibKey(c)
-    c.tvgId = (k && sibId.get(k)) || `sx.${c.streamId}`
-    if (k && !sibId.has(k)) sibId.set(k, c.tvgId)
+    c.tvgId = sibIds.get(k)?.find((id) => fits(id, c.name)) ?? `sx.${c.streamId}`
+    if (!sibIds.has(k)) sibIds.set(k, [c.tvgId])
   }
 
   return channels
