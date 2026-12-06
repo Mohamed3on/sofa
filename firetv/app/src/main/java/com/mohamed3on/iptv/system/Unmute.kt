@@ -21,10 +21,12 @@ import androidx.core.content.ContextCompat
  * stream mirrors its mute: then this unmutes the bar as the remote's Mute does, once the bar has settled. A Beam sent
  * Mute right behind the volume step unmutes, then mutes again as it finishes the step (CEC 7A:14 then 7A:94).
  * It runs in its own small process from boot, so it works over SmartTube and the launcher too, not only over Sofa.
+ * Every volume or mute change also shows the [VolumeHud].
  */
 class Unmute : Service() {
     private val audio by lazy { getSystemService(AudioManager::class.java) }
     private val main = Handler(Looper.getMainLooper())
+    private val hud by lazy { VolumeHud(this) }
     // When the last Mute went out. A Beam idle for hours takes ~5 s to answer it, and a second Mute sent in that time
     // (more presses while it still reads muted) undoes the first, so the bar gets one Mute per wait.
     private var sentAt = -WAIT
@@ -38,6 +40,8 @@ class Unmute : Service() {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) != AudioManager.STREAM_MUSIC) return
+            hud.show(audio.getStreamVolume(AudioManager.STREAM_MUSIC), audio.isStreamMute(AudioManager.STREAM_MUSIC))
+            if (intent.action == MUTE_CHANGED) return
             val volume = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", 0)
             val up = volume > heard
             heard = volume
@@ -55,11 +59,13 @@ class Unmute : Service() {
         val note = Notification.Builder(this, channel.id).setSmallIcon(android.R.drawable.ic_lock_silent_mode_off).build()
         startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         heard = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-        ContextCompat.registerReceiver(this, receiver, IntentFilter("android.media.VOLUME_CHANGED_ACTION"), ContextCompat.RECEIVER_NOT_EXPORTED)
+        val filter = IntentFilter("android.media.VOLUME_CHANGED_ACTION").apply { addAction(MUTE_CHANGED) }
+        ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     override fun onDestroy() {
         unregisterReceiver(receiver)
+        hud.remove()
         main.removeCallbacks(toggle)
         super.onDestroy()
     }
@@ -74,6 +80,7 @@ class Unmute : Service() {
 
     companion object {
         private const val WAIT = 10_000L
+        private const val MUTE_CHANGED = "android.media.STREAM_MUTE_CHANGED_ACTION"
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, Unmute::class.java))
