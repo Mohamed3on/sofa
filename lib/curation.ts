@@ -441,6 +441,8 @@ export const EVENT_ONLY = /\(\s*EVENT\s*ONLY\s*\)/i
 // France's beinsportsN.fr: every "FR"/"FRENCH" beIN N feed plays it (checked against its picture
 // 2026-12-06: the ᵁᴴᴰ/NM/F: beIN 1 FR feeds all showed beIN France 1's Bundesliga match).
 function beinEpgId(id: string, name: string): string {
+  // "US: BEIN SPORTS N" carries a MENA beIN id (or none) but not that channel's picture (2026-12-06: US 7 showed beIN 5's Rennes–Brest).
+  if (/^US: bein sports \d/i.test(name)) return ''
   const en = id.match(/^beINSports(\d)En\.qa$/)
   if (en && !/\bENG(LISH)?\b|\bEN\b/i.test(name)) return `beINSports${en[1]}.qa`
   const fr = /\bFRANCE\b|\bFRENCH\b|\bFR\b/i.test(name) && name.match(/\bbein sp\S*rts? (?:french )?(\d)\b/i)
@@ -448,8 +450,6 @@ function beinEpgId(id: string, name: string): string {
   // Untagged beIN N / beIN N ENGLISH feeds (ᵁᴴᴰ, F:, BE…) get their channel's id; only beIN 1-2 have an English channel.
   const n = !id && !fr && name.match(/\bbein sp\S*rts? 0?(\d)(?: (eng(?:lish)?|en))?\b(?! *xtra)/i)
   if (n) return n[2] ? (Number(n[1]) <= 2 ? `beINSports${n[1]}En.qa` : '') : `beINSports${n[1]}.qa`
-  // "US: BEIN SPORTS N" carries MENA beIN N's id but not its picture (2026-12-06: US 7 showed beIN 5's Rennes–Brest).
-  if (/^US:/i.test(name) && /^beINSports\d\.qa$/.test(id)) return ''
   return id
 }
 // Mixed categories we take only some channels from. Cat 662 (4K| UHD 3840P) mixes 4K
