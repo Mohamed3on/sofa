@@ -45,7 +45,8 @@ class VolumeHud(private val context: Context) : View(context) {
             context.getSystemService(WindowManager::class.java).addView(this, WindowManager.LayoutParams(
                 (64 * dp).toInt(), (220 * dp).toInt(),
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                // Not FLAG_NOT_TOUCHABLE: Android draws such overlays at 80% at most, too faint over a bright picture, and a TV has no touch.
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.END or Gravity.CENTER_VERTICAL
