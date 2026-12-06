@@ -100,6 +100,8 @@ export function placeListings(channels: Channel[], listings: { home: string | st
   const ids = new Map<string, Set<string>>() // home|sorted key -> tvg-ids
   for (const c of channels) {
     if (c.isEventSlot || !c.tvgId) continue
+    // The Arab site's "beIN SPORTS FR 1" is beIN MENA's French channel; the Arabic group's feeds with a .fr id play beIN France.
+    if (c.group.startsWith('🇸🇦') && /\.fr$/i.test(c.tvgId)) continue
     const k = `${c.group}|${sorted(c.name)}`
     ;(ids.get(k) ?? ids.set(k, new Set()).get(k)!).add(c.tvgId)
   }

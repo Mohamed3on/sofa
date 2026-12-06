@@ -86,6 +86,7 @@ export const KEEP: number[] = [
   1789, // AR| BEIN SPORTS BE   (backup uplink, sorts below primaries)
   1252, // AR| BEIN SPORTS SA   (HD/RAW spares)
   1736, // AR| BEIN SPORTS F & AFC
+  782,  // AR| BEIN SPORTS F   (1-9, XTRA, ENGLISH, FRENCH: untagged, named into their guides by beinEpgId)
   1654, // AR| BEIN SPORTS NM & ASIA (Al Kass HD/RAW)
   24,   // AR| ARABIC SPORT 4K
   624,  // AR| UEFA CHAMPIONS LEAGUE
@@ -183,7 +184,7 @@ const CAT_BUCKET: Record<number, string> = {
   1616: B.fbPpv, 2242: B.fbPpv, 457: B.fbPpv, 547: B.fbPpv,
   1972: B.fbReplay, 1232: B.fbReplay, 1115: B.fbReplay,
   1134: B.ar, 780: B.ar, 346: B.ar, 781: B.ar, 1133: B.ar, 349: B.ar,
-  108: B.ar, 1653: B.ar, 1789: B.ar, 1252: B.ar, 1736: B.ar, 1654: B.ar,
+  108: B.ar, 1653: B.ar, 1789: B.ar, 1252: B.ar, 1736: B.ar, 782: B.ar, 1654: B.ar,
   24: B.ar, 624: B.ar, 2279: B.ar, 2347: B.ar, 2350: B.ar, 1572: B.ar,
   548: B.ar, 1231: B.ar, 1657: B.ar, 1791: B.ar, 2163: B.ar,
   333: B.de, 1137: B.de, 667: B.de, 1267: B.de, 1633: B.de,
@@ -436,18 +437,28 @@ const BEIN = /bein/i
 export const EVENT_ONLY = /\(\s*EVENT\s*ONLY\s*\)/i
 // The provider stamps beIN MENA ids wrongly: Arabic beIN 1-9 feeds carry the English channels'
 // ids (beINSports3En.qa: there is no English beIN 3-9, so no guide has them), and a French feed
-// can carry Arabic beIN's id. Arabic feeds get beINSportsN.qa; the French one is left untagged
-// so it takes its French twin's id.
+// carries Arabic beIN's id or none. Arabic feeds get beINSportsN.qa; French ones get beIN SPORTS
+// France's beinsportsN.fr: every "FR"/"FRENCH" beIN N feed plays it (checked against its picture
+// 2026-12-06: the ᵁᴴᴰ/NM/F: beIN 1 FR feeds all showed beIN France 1's Bundesliga match).
 function beinEpgId(id: string, name: string): string {
   const en = id.match(/^beINSports(\d)En\.qa$/)
   if (en && !/\bENG(LISH)?\b|\bEN\b/i.test(name)) return `beINSports${en[1]}.qa`
-  if (/^beINSports\d\.qa$/.test(id) && /\bFRANCE\b|\bFRENCH\b|\bFR\b/i.test(name)) return ''
+  const fr = /\bFRANCE\b|\bFRENCH\b|\bFR\b/i.test(name) && name.match(/\bbein sp\S*rts? (?:french )?(\d)\b/i)
+  if (fr && (id === '' || /^beINSports\d\.qa$/.test(id))) return `beinsports${fr[1]}.fr`
+  // Untagged beIN N / beIN N ENGLISH feeds (ᵁᴴᴰ, F:, BE…) get their channel's id; only beIN 1-2 have an English channel.
+  const n = !id && !fr && name.match(/\bbein sp\S*rts? 0?(\d)(?: (eng(?:lish)?|en))?\b(?! *xtra)/i)
+  if (n) return n[2] ? (Number(n[1]) <= 2 ? `beINSports${n[1]}En.qa` : '') : `beINSports${n[1]}.qa`
   return id
 }
 // Mixed categories we take only some channels from. Cat 662 (4K| UHD 3840P) mixes 4K
 // sport feeds (Sky/TNT/Eleven/ESPN/V Sport) with lifestyle/shopping/news 4K (Cocina,
 // QVC, Museum, Bloomberg…) — keep only sport. The SG/NZ/HK ones are there for Premier
 // League matches no UK channel shows — keep only their PL channels.
+// beIN 1/2 English plays only in AR| BEIN SPORTS F (782). Checked against the picture on 2026-12-06 during
+// Spurs–Arsenal, live on F:'s beIN 1 ENGLISH: the 8K, UK and ◉ 2 English copies showed beIN's "no live event"
+// card, ◉'s 1 ENGLISH 4K looped last Christmas's Knicks–Spurs, ᵁᴴᴰ's EN feeds were black and BE's a promo loop.
+const BEIN_ENGLISH = /\bbein sp\S*rts? 0?\d (?:eng(?:lish)?|en)\b/i
+const BEIN_ENGLISH_CAT = 782
 const CAT_ONLY: Record<number, RegExp> = {
   662: /sport|tnt|espn|bein|eleven|dazn/i,
   2032: /^SG: HUB PREMIER|^NZ: SKY SPORTS? PREMIER LEAGUE/i,
@@ -812,6 +823,7 @@ async function pullCuratedChannels(cfg: XtreamConfig): Promise<Channel[]> {
       const name = abroad ? raw.replace(/^(\w\w) (?:EN|FR):/, '$1:').replace(/\bSPORTSN ET\b/, 'SPORTSNET') : raw
       if (!name || SEPARATOR.test(name)) continue
       if (home && CAT_ONLY[id] && !CAT_ONLY[id].test(name)) continue
+      if (home && id !== BEIN_ENGLISH_CAT && BEIN_ENGLISH.test(name)) continue
       if (isEventSlot && DEAD_SLOT.test(name)) continue
       const q = qualityScore(name, group)
       if (q === 0) continue // explicit SD/LQ feeds
