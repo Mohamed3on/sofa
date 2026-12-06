@@ -49,7 +49,7 @@ class Telemetry(
     private val server: SofaServer,
     private val scope: CoroutineScope,
     private val now: () -> Long = SystemClock::elapsedRealtime,
-) {
+) : LiveReports {
     private val queue = ArrayList<JsonObject>()
     private val qualityReported = HashSet<Int>()
     private val bitrateReported = HashSet<Int>()
@@ -102,14 +102,14 @@ class Telemetry(
      * A rebuffer while [feed] played, with the line's speed and the stream's bitrate in Mbps when
      * measured, and the cushion it waits for before playing again.
      */
-    fun rebuffer(feed: Channel, network: Float?, stream: Float?, route: RouteKind, cushionMs: Long) = record("rebuffer") {
+    override fun rebuffer(feed: Channel, network: Float?, stream: Float?, route: RouteKind, cushionMs: Long) = record("rebuffer") {
         put("id", feed.id); put("route", route.name.lowercase()); put("cushionMs", cushionMs)
         network?.let { put("netMbps", it) }
         stream?.let { put("streamMbps", it) }
     }
 
     /** A step from [from] to a lighter feed or back ([Downshift]); a step down says the line's speed and the stream's bitrate (Mbps). */
-    fun shift(from: Channel, move: Shift) = record(if (move is Shift.Down) "downshift" else "upshift") {
+    override fun shift(from: Channel, move: Shift) = record(if (move is Shift.Down) "downshift" else "upshift") {
         put("id", from.id); put("to", move.to.id)
         if (move is Shift.Down) { put("netMbps", move.network); put("streamMbps", move.stream) }
     }
@@ -128,7 +128,7 @@ class Telemetry(
      * Sends [feed]'s measured quality once per app run, once its frame rate is known; [onStored] runs
      * when the server kept it, since the feed order may have changed.
      */
-    fun reportQuality(feed: Channel, q: LiveQuality, onStored: () -> Unit) {
+    override fun reportQuality(feed: Channel, q: LiveQuality, onStored: () -> Unit) {
         val fps = q.fps ?: return
         if (!qualityReported.add(feed.id)) return
         val body = buildJsonObject {
@@ -139,7 +139,7 @@ class Telemetry(
     }
 
     /** Sends [feed]'s measured bitrate (Mbps) once per app run; the server keeps a recent median per feed. */
-    fun reportBitrate(feed: Channel, mbps: Float) {
+    override fun reportBitrate(feed: Channel, mbps: Float) {
         if (!bitrateReported.add(feed.id)) return
         post("bitrate", buildJsonObject { put("id", feed.id); put("mbps", mbps) })
     }

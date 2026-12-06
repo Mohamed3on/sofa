@@ -56,18 +56,9 @@ import com.mohamed3on.iptv.data.FeedState
 import com.mohamed3on.iptv.data.StartAction
 import com.mohamed3on.iptv.data.SyncError
 import com.mohamed3on.iptv.data.startAction
-import com.mohamed3on.iptv.player.Cushion
-import com.mohamed3on.iptv.player.Downshift
-import com.mohamed3on.iptv.player.Shift
 import com.mohamed3on.iptv.player.ExoStreamPlayer
 import com.mohamed3on.iptv.player.Health
-import com.mohamed3on.iptv.player.HealthModel
-import com.mohamed3on.iptv.player.HealthSample
-import com.mohamed3on.iptv.player.StreamPhase
 import com.mohamed3on.iptv.data.Channel
-import com.mohamed3on.iptv.data.ChannelIdentity
-import com.mohamed3on.iptv.data.RouteKind
-import androidx.media3.common.Player
 import kotlinx.coroutines.flow.map
 import com.mohamed3on.iptv.player.AudioTracks
 import com.mohamed3on.iptv.player.Playback
@@ -75,11 +66,11 @@ import com.mohamed3on.iptv.player.Showing
 import com.mohamed3on.iptv.player.PlaybackSurface
 import com.mohamed3on.iptv.player.LiveQuality
 import com.mohamed3on.iptv.player.liveQuality
-import kotlinx.coroutines.flow.combine
 import com.mohamed3on.iptv.player.Idle
 import com.mohamed3on.iptv.player.IdleWatch
 import com.mohamed3on.iptv.player.Phase
 import com.mohamed3on.iptv.player.PlayerPool
+import com.mohamed3on.iptv.player.LivePlay
 import com.mohamed3on.iptv.player.StreamSession
 import com.mohamed3on.iptv.ui.LocalIdleWatch
 import com.mohamed3on.iptv.player.MultiView
@@ -120,10 +111,8 @@ class MainActivity : ComponentActivity() {
     /** The main player's playback surface: its audio tracks and picture shape. */
     private val playback = MutableStateFlow<PlaybackSurface?>(null)
     private val idle = MutableStateFlow<IdleWatch?>(null)
-    /** The playing feed's measured quality (feed id to reading), for the banner's live badges. */
-    private val live = MutableStateFlow<Pair<Int, LiveQuality>?>(null)
-    /** How the main player's stream is doing (health dot, info view); null when there is nothing to say. */
-    private val health = MutableStateFlow<Health?>(null)
+    /** The main player's live play: its health (dot, info view) and measured quality (the banner's live badges). */
+    private val livePlay = MutableStateFlow<LivePlay?>(null)
     private val telemetry get() = graph.telemetry
     /** A ready update counting down on screen (the TV): it installs at the end or on OK, and Sofa reopens; Back puts it off. */
     private val offer = MutableStateFlow<UpdateReady?>(null)
@@ -167,8 +156,9 @@ class MainActivity : ComponentActivity() {
             val shape = shown?.aspect?.collectAsState()?.value ?: 0f
             val idleWatch by idle.collectAsState()
             val idleState = idleWatch?.state?.collectAsState()?.value
-            val liveQuality by live.collectAsState()
-            val streamHealth by health.collectAsState()
+            val play by livePlay.collectAsState()
+            val liveQuality = play?.quality?.collectAsState()?.value
+            val streamHealth = play?.health?.collectAsState()?.value
             val update by offer.collectAsState()
             IptvTheme(reducedMotion = Motion.reducedMotion(this)) {
                 CompositionLocalProvider(LocalIdleWatch provides idleWatch) {
@@ -223,18 +213,13 @@ class MainActivity : ComponentActivity() {
                     Showing(playback, it.feed?.id)
                 }
                 val shown = PlaybackSurface(player.exo, window, signal, this)
-                // What the stream really is, once its frame rate is measured: the banner shows it, and
-                // the server keeps it in the quality cache. The session log records tunes, stalls and problems.
+                // The stream's health, downshift and reporting; what it really is, once its frame rate is measured: the
+                // banner shows it, and the server keeps it in the quality cache. The session log records tunes, stalls and problems.
                 val reporting = telemetry.observe(s, graph.route)
-                launch {
-                    combine(shown.fps, s.state) { fps, st -> fps to st }.collect { (fps, st) ->
-                        val playing = st.feed?.takeIf { st.phase == Phase.Playing }
-                        val q = playing?.let { liveQuality(player.exo, fps) }
-                        live.value = if (playing != null && q != null && fps != null) playing.id to q else null
-                        if (playing != null && q != null) telemetry.reportQuality(playing, q) { graph.scope.launch { sync.syncChannels() } }
-                    }
-                }
-                launch { watchHealth(player, s) }
+                val play = LivePlay(s, player, telemetry, { graph.route.effective.value }, SystemClock::elapsedRealtime)
+                launch { play.watchQuality(shown.fps, { liveQuality(player.exo, it) }) { graph.scope.launch { sync.syncChannels() } } }
+                launch { play.run() }
+                livePlay.value = play
                 idle.value = IdleWatch(this) {
                     tiles.close()
                     s.stop()
@@ -264,8 +249,7 @@ class MainActivity : ComponentActivity() {
                     shown.release()
                     idle.value = null
                     reporting.cancel()
-                    live.value = null
-                    health.value = null
+                    livePlay.value = null
                     s.stop()
                     pool.releaseAll()
                 }
@@ -297,64 +281,6 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         Check.request(intent.getStringExtra("open"))
-    }
-
-    /**
-     * Reads the main player each second into [health]; each rebuffer grows its cushion and goes to
-     * the session log. A feed's bitrate is reported once it has played for a minute, so it is settled.
-     * [Downshift] steps to a lighter feed of the channel when the line can't carry it, and back once it has held.
-     */
-    private suspend fun watchHealth(player: ExoStreamPlayer, s: StreamSession) {
-        var played: ChannelIdentity? = null
-        var playingSince: Pair<Int, Long>? = null // feed id, when it started playing
-        val downshift = Downshift { SystemClock.elapsedRealtime() }
-        var lighter: Pair<ChannelIdentity?, String>? = null // the channel stepped down, and why
-        fun shift(from: Channel, move: Shift?) {
-            move ?: return
-            s.switchFeed(move.to)
-            telemetry.shift(from, move)
-            lighter = (move as? Shift.Down)?.let { s.state.value.requested?.identity to it.reason }
-        }
-        val model = HealthModel(onRebuffer = { network, stream ->
-            val cushion = player.cushion.onRebuffer(SystemClock.elapsedRealtime())
-            s.state.value.feed?.let {
-                telemetry.rebuffer(it, network, stream, graph.route.effective.value, cushion)
-                shift(it, downshift.rebuffered(it, s.family, network, stream, s::usable))
-            }
-        })
-        while (true) {
-            val st = s.state.value
-            val feed = st.feed
-            val requested = st.requested
-            if (st.phase == Phase.Playing) played = requested?.identity
-            val phase = when (st.phase) {
-                Phase.Playing -> StreamPhase.Playing
-                Phase.Connecting -> if (requested != null && requested.identity == played) StreamPhase.Reconnecting else StreamPhase.Tuning
-                else -> null // the problem card says what is wrong
-            }
-            val now = SystemClock.elapsedRealtime()
-            playingSince = if (st.phase != Phase.Playing || feed == null) null else playingSince?.takeIf { it.first == feed.id } ?: (feed.id to now)
-            val h = if (phase == null || feed == null) null else model.next(
-                HealthSample(
-                    at = now,
-                    phase = phase,
-                    feedId = feed.id,
-                    buffering = player.exo.playbackState == Player.STATE_BUFFERING,
-                    position = player.exo.currentPosition,
-                    buffered = player.exo.totalBufferedDuration,
-                    bytes = player.bytesLoaded,
-                    spare = feed.id != requested?.id,
-                    plainRoute = graph.route.effective.value == RouteKind.Plain,
-                    cushionMs = player.cushion.resumeMs(now).takeIf { it > Cushion.BASE_MS },
-                    lighter = lighter?.takeIf { it.first == requested?.identity }?.second,
-                ),
-            )
-            health.value = h
-            if (h != null && feed != null && st.phase == Phase.Playing) shift(feed, downshift.next(feed, s.family, h, s::usable))
-            val stream = h?.stream
-            if (stream != null && feed != null && playingSince?.let { now - it.second >= 60_000 } == true) telemetry.reportBitrate(feed, stream)
-            delay(1_000)
-        }
     }
 
     /**

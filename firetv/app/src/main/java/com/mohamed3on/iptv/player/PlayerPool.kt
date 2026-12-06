@@ -132,8 +132,8 @@ class ExoStreamPlayer internal constructor(
     private val liveSources: MediaSource.Factory,
     private val bytes: ByteCounter,
     /** Grows with each rebuffer it is told of; nothing tells a multi-view tile's, so tiles keep the usual one. */
-    val cushion: Cushion,
-) : TilePlayer {
+    override val cushion: Cushion,
+) : TilePlayer, LivePlayer {
     /** Bytes of stream received since the player was built; read from any thread. */
     override val bytesLoaded get() = bytes.total.get()
 
@@ -185,6 +185,10 @@ class ExoStreamPlayer internal constructor(
     override fun stop() = exo.stop()
 
     override val position get() = exo.currentPosition
+
+    override val buffering get() = exo.playbackState == Player.STATE_BUFFERING
+
+    override val buffered get() = exo.totalBufferedDuration
 
     override fun setVolume(volume: Float) {
         exo.volume = volume
