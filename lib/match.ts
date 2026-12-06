@@ -4,32 +4,40 @@
 // the fixtures lookup all ask here, so a fix to how titles are read lands once.
 
 // --- Competitions ------------------------------------------------------------
-/** [logo]: ESPN's league logo (a.espncdn.com/i/leaguelogos/soccer/<logo>.png), its dark-ground set's; Coppa Italia's has none, and its usual one is a white patch. */
+/** [espn]: ESPN's leagues for it (their scoreboards are its fixtures, their teams its teams). [logo]: ESPN's league logo (a.espncdn.com/i/leaguelogos/soccer/<logo>.png), its dark-ground set's; Coppa Italia's has none, and its usual one is a white patch. */
 /** [matchOnly]: a tournament that plays in windows; a channel joins only by a match of it (guide, or an event slot's current name), so its group exists only around its matches. */
-export interface Competition { key: string; group: string; logo?: string; re: RegExp; not?: RegExp; matchOnly?: true }
+export interface Competition { key: string; group: string; espn: string[]; logo?: string; re: RegExp; not?: RegExp; matchOnly?: true }
 // Display order: the weekly competitions by region preference (UK, ES, DE, IT), then the secondary UEFA cups, then
 // domestic cups. Groups that exist only while a round is near (FA Cup, EFL Cup, Coppa, Pokal) trail the block, so
 // their coming and going never shifts the groups everyone uses.
 export const COMPS: Competition[] = [
-  { key: 'pl', group: '🏆 Premier League', logo: '500-dark/23', re: /premier league|\bEPL\b|\bsky sports? pl\b|hub premier|now premier sports|الدوري الإنجليزي الممتاز/i, not: /scottish|welsh|irish|premier league 2\b|\bpl2\b|premier league\s*[-–—]\s*(?![^|]*\s(?:v|vs\.?)\s)[^|\d]+(?:\||$)/i },
-  { key: 'ucl', group: '🏆 Champions League', logo: '500-dark/2', re: /champions league|liga de campeones|ligue des champions|دوري أبطال أوروبا|دوري الأبطال|\bUCL\b/i, not: /afc champions|caf champions|concacaf|asian champions|global champions|gulf club champions/i },
-  { key: 'laliga', group: '🏆 La Liga', logo: '500-dark/15', re: /\bla ?liga\b|الدوري الإسباني/i, not: /hypermotion|smartbank|segunda|liga portugal|liga mx|liga f\b/i },
-  { key: 'bundes', group: '🏆 Bundesliga', logo: '500-dark/10', re: /bundesliga|الدوري الألماني/i, not: /2\.\s*bundesliga|zweite|regionalliga|3\. liga|austria|österreich|admiral/i },
-  { key: 'seriea', group: '🏆 Serie A', logo: '500-dark/12', re: /\bserie a\b|الدوري الإيطالي/i, not: /brasileir|betano|serie a2|serie [bc]\b|girone|lega pro|primavera/i },
-  { key: 'ligue1', group: '🏆 Ligue 1', logo: '500-dark/9', re: /ligue ?1\b|الدوري الفرنسي/i },
-  { key: 'uel', group: '🏆 Europa League', logo: '500-dark/2310', re: /europa league|liga europa|ligue europa|الدوري الأوروبي|\bUEL\b/i },
-  { key: 'uecl', group: '🏆 Conference League', logo: '500-dark/20296', re: /conference league|دوري المؤتمر|\bUECL\b/i },
-  { key: 'champ', group: '🏆 Championship', logo: '500-dark/24', re: /^champ:|(?:efl|sky bet|english)\s+championship|championship ppv/i },
-  { key: 'cdr', group: '🏆 Copa del Rey', logo: '500-dark/80', re: /copa del rey|كأس ملك إسبانيا|كأس الملك الإسباني/i, not: /barcos|baloncesto/i },
-  { key: 'facup', group: '🏆 FA Cup', logo: '500-dark/40', re: /\bFA Cup\b|كأس الاتحاد الإنجليزي/i, not: /youth|trophy|vase|scottish|welsh|irish/i },
-  { key: 'eflcup', group: '🏆 EFL Cup', logo: '500-dark/41', re: /carabao|\bEFL Cup\b|\bleague cup\b|كأس الرابطة الإنجليزية|كأس كاراباو/i, not: /adib|\buae\b|scottish|welsh|irish|premier sports cup/i },
-  { key: 'coppa', group: '🏆 Coppa Italia', logo: '500/2192', re: /coppa italia|كأس إيطاليا/i, not: /serie c|primavera/i },
-  { key: 'pokal', group: '🏆 DFB-Pokal', logo: '500-dark/2061', re: /dfb[- ]?pokal|كأس ألمانيا/i },
-  { key: 'wc', group: '🏆 World Cup', logo: '500-dark/4', matchOnly: true, re: /fifa world cup|world cup qualif|\bWCQ\b|copa (?:mundial|del mundo) de la fifa|mundial de la fifa|(?:eliminatorias|clasificaci[oó]n) (?:al |para el |del )?mundial|eliminatorias sudamericanas|copa do mundo (?:da )?fifa|(?:eliminatórias|qualificação|apuramento) (?:para o |da copa do |do )?mundial|wm[- ]?quali|fu(?:ß|ss)ball[- ]wm|fifa[- ]wm\b|coupe du monde (?:de la )?fifa|(?:qualifications?|éliminatoires) (?:pour la |à la |de la )?coupe du monde|qualificazioni (?:ai )?mondiali|mondiali di calcio|coppa del mondo fifa|تصفيات كأس العالم|كأس العالم (?:لكرة القدم|فيفا|20\d\d)/i, not: /club|clubes|klub|للأندية|\bu-?\d{2}\b|sub-?\d{2}|futsal|beach|esport|fifae|للسيدات|للشباب|للناشئين/i },
-  { key: 'euro', group: '🏆 Euro', logo: '500-dark/74', matchOnly: true, re: /\buefa euro\b|\beuro 20\d\d\b|euro qualif|european qualifiers|european championship qualif|em[- ]?quali|fu(?:ß|ss)ball[- ]em\b|eurocopa|(?:clasificaci[oó]n|eliminatorias) (?:para la |de la )?euro\b|europei di calcio|qualificazioni (?:agli )?europei|championnat d'europe de football|(?:qualifications?|éliminatoires) (?:pour l'|à l'|de l')euro\b|(?:qualificação|apuramento) (?:para o )?euro\b|كأس أمم أوروبا|يورو 20\d\d|تصفيات (?:كأس )?أمم أوروبا|تصفيات يورو/i, not: /\bu-?\d{2}\b|sub-?\d{2}|futsal|beach|euro ?basket|eurovolley|euro ?hockey|floorball|euroleague|eurocup|darts/i },
-  { key: 'unl', group: '🏆 Nations League', logo: '500-dark/2395', matchOnly: true, re: /nations[- ]league|liga de naciones|liga das na[cç][õo]es|ligue des nations|liga narod[oó]w|liga n[aá]rod[uůo]v?|liga nacija|uluslar ligi|nemzetek lig|liga na[tţț]iunilor|лига наций|دوري الأمم الأوروبية/i, not: /concacaf|\bu-?\d{2}\b|sub-?\d{2}/i },
-  { key: 'afcon', group: '🏆 Africa Cup of Nations', logo: '500-dark/76', matchOnly: true, re: /africa cup of nations|\bAFCON\b|copa africana de naciones|coupe d'afrique des nations|كأس (?:ال)?أمم (?:ال)?[أا]فري[قي]ي?ا|كأس الأمم الأفريقية/i, not: /\bu-?\d{2}\b|wafcon/i },
+  { key: 'pl', group: '🏆 Premier League', espn: ['eng.1'], logo: '500-dark/23', re: /premier league|\bEPL\b|\bsky sports? pl\b|hub premier|now premier sports|الدوري الإنجليزي الممتاز/i, not: /scottish|welsh|irish|premier league 2\b|\bpl2\b|premier league\s*[-–—]\s*(?![^|]*\s(?:v|vs\.?)\s)[^|\d]+(?:\||$)/i },
+  { key: 'ucl', group: '🏆 Champions League', espn: ['uefa.champions'], logo: '500-dark/2', re: /champions league|liga de campeones|ligue des champions|دوري أبطال أوروبا|دوري الأبطال|\bUCL\b/i, not: /afc champions|caf champions|concacaf|asian champions|global champions|gulf club champions/i },
+  { key: 'laliga', group: '🏆 La Liga', espn: ['esp.1'], logo: '500-dark/15', re: /\bla ?liga\b|الدوري الإسباني/i, not: /hypermotion|smartbank|segunda|liga portugal|liga mx|liga f\b/i },
+  { key: 'bundes', group: '🏆 Bundesliga', espn: ['ger.1'], logo: '500-dark/10', re: /bundesliga|الدوري الألماني/i, not: /2\.\s*bundesliga|zweite|regionalliga|3\. liga|austria|österreich|admiral/i },
+  { key: 'seriea', group: '🏆 Serie A', espn: ['ita.1'], logo: '500-dark/12', re: /\bserie a\b|الدوري الإيطالي/i, not: /brasileir|betano|serie a2|serie [bc]\b|girone|lega pro|primavera/i },
+  { key: 'ligue1', group: '🏆 Ligue 1', espn: ['fra.1'], logo: '500-dark/9', re: /ligue ?1\b|الدوري الفرنسي/i },
+  { key: 'uel', group: '🏆 Europa League', espn: ['uefa.europa'], logo: '500-dark/2310', re: /europa league|liga europa|ligue europa|الدوري الأوروبي|\bUEL\b/i },
+  { key: 'uecl', group: '🏆 Conference League', espn: ['uefa.europa.conf'], logo: '500-dark/20296', re: /conference league|دوري المؤتمر|\bUECL\b/i },
+  { key: 'champ', group: '🏆 Championship', espn: ['eng.2'], logo: '500-dark/24', re: /^champ:|(?:efl|sky bet|english)\s+championship|championship ppv/i },
+  { key: 'cdr', group: '🏆 Copa del Rey', espn: ['esp.copa_del_rey'], logo: '500-dark/80', re: /copa del rey|كأس ملك إسبانيا|كأس الملك الإسباني/i, not: /barcos|baloncesto/i },
+  { key: 'facup', group: '🏆 FA Cup', espn: ['eng.fa'], logo: '500-dark/40', re: /\bFA Cup\b|كأس الاتحاد الإنجليزي/i, not: /youth|trophy|vase|scottish|welsh|irish/i },
+  { key: 'eflcup', group: '🏆 EFL Cup', espn: ['eng.league_cup'], logo: '500-dark/41', re: /carabao|\bEFL Cup\b|\bleague cup\b|كأس الرابطة الإنجليزية|كأس كاراباو/i, not: /adib|\buae\b|scottish|welsh|irish|premier sports cup/i },
+  { key: 'coppa', group: '🏆 Coppa Italia', espn: ['ita.coppa_italia'], logo: '500/2192', re: /coppa italia|كأس إيطاليا/i, not: /serie c|primavera/i },
+  { key: 'pokal', group: '🏆 DFB-Pokal', espn: ['ger.dfb_pokal'], logo: '500-dark/2061', re: /dfb[- ]?pokal|كأس ألمانيا/i },
+  { key: 'wc', group: '🏆 World Cup', espn: ['fifa.worldq.uefa', 'fifa.world'], logo: '500-dark/4', matchOnly: true, re: /fifa world cup|world cup qualif|\bWCQ\b|copa (?:mundial|del mundo) de la fifa|mundial de la fifa|(?:eliminatorias|clasificaci[oó]n) (?:al |para el |del )?mundial|eliminatorias sudamericanas|copa do mundo (?:da )?fifa|(?:eliminatórias|qualificação|apuramento) (?:para o |da copa do |do )?mundial|wm[- ]?quali|fu(?:ß|ss)ball[- ]wm|fifa[- ]wm\b|coupe du monde (?:de la )?fifa|(?:qualifications?|éliminatoires) (?:pour la |à la |de la )?coupe du monde|qualificazioni (?:ai )?mondiali|mondiali di calcio|coppa del mondo fifa|تصفيات كأس العالم|كأس العالم (?:لكرة القدم|فيفا|20\d\d)/i, not: /club|clubes|klub|للأندية|\bu-?\d{2}\b|sub-?\d{2}|futsal|beach|esport|fifae|للسيدات|للشباب|للناشئين/i },
+  { key: 'euro', group: '🏆 Euro', espn: ['uefa.euroq', 'uefa.euro'], logo: '500-dark/74', matchOnly: true, re: /\buefa euro\b|\beuro 20\d\d\b|euro qualif|european qualifiers|european championship qualif|em[- ]?quali|fu(?:ß|ss)ball[- ]em\b|eurocopa|(?:clasificaci[oó]n|eliminatorias) (?:para la |de la )?euro\b|europei di calcio|qualificazioni (?:agli )?europei|championnat d'europe de football|(?:qualifications?|éliminatoires) (?:pour l'|à l'|de l')euro\b|(?:qualificação|apuramento) (?:para o )?euro\b|كأس أمم أوروبا|يورو 20\d\d|تصفيات (?:كأس )?أمم أوروبا|تصفيات يورو/i, not: /\bu-?\d{2}\b|sub-?\d{2}|futsal|beach|euro ?basket|eurovolley|euro ?hockey|floorball|euroleague|eurocup|darts/i },
+  { key: 'unl', group: '🏆 Nations League', espn: ['uefa.nations'], logo: '500-dark/2395', matchOnly: true, re: /nations[- ]league|liga de naciones|liga das na[cç][õo]es|ligue des nations|liga narod[oó]w|liga n[aá]rod[uůo]v?|liga nacija|uluslar ligi|nemzetek lig|liga na[tţț]iunilor|лига наций|دوري الأمم الأوروبية/i, not: /concacaf|\bu-?\d{2}\b|sub-?\d{2}/i },
+  { key: 'afcon', group: '🏆 Africa Cup of Nations', espn: ['caf.nations_qual', 'caf.nations'], logo: '500-dark/76', matchOnly: true, re: /africa cup of nations|\bAFCON\b|copa africana de naciones|coupe d'afrique des nations|كأس (?:ال)?أمم (?:ال)?[أا]فري[قي]ي?ا|كأس الأمم الأفريقية/i, not: /\bu-?\d{2}\b|wafcon/i },
 ]
+
+/** ESPN leagues read only for their teams (crests, team keys, live scores): no competition of ours, but their clubs play in ours. */
+const TEAMS_ONLY = ['por.1', 'ned.1', 'sco.1', 'tur.1', 'ksa.1', 'usa.1', 'fra.coupe_de_france']
+/** Every ESPN league we read teams from: our club competitions' (top leagues first, so a short name two teams share keeps
+ *  theirs), the teams-only leagues, then the national teams' tournaments ([matchOnly]) last. */
+export const ESPN_LEAGUES = [...COMPS.filter((c) => !c.matchOnly), { espn: TEAMS_ONLY }, ...COMPS.filter((c) => c.matchOnly)].flatMap((c) => c.espn)
+/** ESPN league → our competition key. */
+export const LEAGUE_COMP: Record<string, string> = Object.fromEntries(COMPS.flatMap((c) => c.espn.map((l) => [l, c.key])))
 
 /** The competitions [text] names, in COMPS order. */
 export const namedCompetitions = (text: string): string[] => COMPS.filter((c) => c.re.test(text) && !c.not?.test(text)).map((c) => c.key)

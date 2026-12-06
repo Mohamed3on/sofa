@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { writeAtomic } from './fs.js'
 import { getJson, HttpError } from './http.js'
-import { fixtureTeams, teamNameKey } from './match.js'
+import { ESPN_LEAGUES, fixtureTeams, teamNameKey } from './match.js'
 
 const FOUND_MS = 30 * 864e5
 const NONE_MS = 864e5
@@ -18,11 +18,6 @@ const file = () => process.env.CRESTS_FILE ?? fileURLToPath(new URL('../.cache/c
 
 type Kept = Record<string, { at: number; url: string | null }>
 
-/** ESPN's soccer leagues and cups the household's competitions play in; top leagues first, so a shared short name keeps theirs.
- *  National teams last: Nations League, Euro and World Cup (qualifiers too), Africa Cup of Nations. */
-export const ESPN_LEAGUES = ['eng.1', 'esp.1', 'ger.1', 'ita.1', 'fra.1', 'uefa.champions', 'uefa.europa', 'uefa.europa.conf', 'eng.2', 'por.1', 'ned.1',
-  'sco.1', 'tur.1', 'ksa.1', 'usa.1', 'eng.fa', 'eng.league_cup', 'esp.copa_del_rey', 'ger.dfb_pokal', 'ita.coppa_italia', 'fra.coupe_de_france',
-  'uefa.nations', 'uefa.euroq', 'uefa.euro', 'fifa.worldq.uefa', 'fifa.world', 'caf.nations_qual', 'caf.nations']
 const ESPN_MS = 7 * 864e5
 const espnFile = () => process.env.CRESTS_ESPN_FILE ?? fileURLToPath(new URL('../.cache/crests-espn.json', import.meta.url))
 export interface EspnTeam { displayName?: string; shortDisplayName?: string; name?: string; location?: string; logos?: { href?: string }[] }

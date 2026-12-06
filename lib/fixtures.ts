@@ -6,18 +6,11 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { espnKey, espnTeamKey, espnTeamLeagues, type EspnTeam, type TitleMatch } from './crests.js'
-import { fixtureTeams, namedCompetitions, YOUTH } from './match.js'
+import { fixtureTeams, LEAGUE_COMP, namedCompetitions, YOUTH } from './match.js'
 import { askJev, type JevQuestion } from './jev.js'
 import { writeAtomic, jsonFile } from './fs.js'
 import { getJson } from './http.js'
 
-/** ESPN's league → our COMPS key. */
-export const LEAGUE_COMP: Record<string, string> = {
-  'eng.1': 'pl', 'esp.1': 'laliga', 'ger.1': 'bundes', 'ita.1': 'seriea', 'fra.1': 'ligue1', 'uefa.champions': 'ucl', 'uefa.europa': 'uel',
-  'uefa.europa.conf': 'uecl', 'eng.2': 'champ', 'esp.copa_del_rey': 'cdr', 'eng.fa': 'facup', 'eng.league_cup': 'eflcup', 'ita.coppa_italia': 'coppa',
-  'ger.dfb_pokal': 'pokal', 'uefa.nations': 'unl', 'uefa.euroq': 'euro', 'uefa.euro': 'euro', 'fifa.worldq.uefa': 'wc', 'fifa.world': 'wc',
-  'caf.nations_qual': 'afcon', 'caf.nations': 'afcon',
-}
 
 export interface Side { key: string; crest: string | null; name: string }
 export interface Fixture { id: string; comp: string; kickoff: number; home: Side; away: Side }
