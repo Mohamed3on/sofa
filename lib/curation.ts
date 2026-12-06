@@ -21,7 +21,8 @@ import { COMPS, fixtureKey, FIXTURE, learnedCompetitions, matchState, namedCompe
 import { applyListings, fetchListings, judgeSameMatches, placeListings, sameMatch, type Placed } from './tv-listings.js'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { BACKUP_ID, backupConfigFromEnv, claims4K, configFromEnv, download, guideUrl, liveList, type LiveStream, plainCategory, readName, streamUrl, vodCatalogue, type VodFilm, type XtreamConfig } from './provider.js'
+import { BACKUP_ID, backupConfigFromEnv, configFromEnv, download, guideUrl, languageRank, liveList, type LiveStream, SEPARATOR, streamUrl, type XtreamConfig } from './provider.js'
+import { UFC_VOD_GROUP, vodChannels } from './vod.js'
 
 const cachePath = (name: string) => fileURLToPath(new URL(`../.cache/${name}`, import.meta.url))
 /**
@@ -159,7 +160,7 @@ const B = {
   ar: '🇸🇦 beIN & Arabic Sports',
   tennis: '🎾 Tennis',
   ufc: '🥊 UFC & Fight PPV',
-  ufcVod: '🎬 UFC PPV Replays (VOD)',
+  ufcVod: UFC_VOD_GROUP,
   de: '🇩🇪 German Sports',
   es: '🇪🇸 Spanish Sports',
   it: '🇮🇹 Italian Sports',
@@ -272,19 +273,6 @@ const STALE_EVENT = /WORLD CUP|MUNDIAL|ROLAND GARROS 2026/i
 
 export function autoIncluded(categoryName: string): boolean {
   return !STALE_EVENT.test(categoryName) && AUTO_REGION.test(categoryName) && AUTO_TOPIC.test(categoryName)
-}
-
-// Language priority: EN(0) > AR(1) > DE/ES(2) > rest(3). The provider tags
-// language three ways, and mixed-language groups carry all of them: a leading
-// prefix (UK:/US:/ES:), a parenthetical region ("(UK) BBC"), or a trailing code
-// (beIN "... MAX 5 EN" / "... 1 AR") — so an EN/AR feed sorts above DE/ES only if
-// we catch all three (else German wrongly leads on its clean "DE:" prefix alone).
-export function languageRank(s: string): number {
-  const t = s.replace(/^8K[:|]\s*/i, '')
-  if (/^(UK|US|EN)\b/i.test(t) || /\((?:UK|US|EN|GB|IE)\)/i.test(t) || /\bEN\b/.test(t)) return 0
-  if (/^AR\b|عرب|العرب/i.test(t) || /\bAR\b/.test(t)) return 1
-  if (/^(DE|ES)\b/i.test(t) || /\((?:DE|AT|ES)\)/i.test(t)) return 2
-  return 3
 }
 
 // Tie-break at equal quality + language: demote US feeds (UK is preferred over US).
@@ -417,9 +405,6 @@ export interface Channel {
 }
 
 const EVENT_GROUP = /PPV|EVENT|REPLAY/i
-// Decorative separator entries like "##### beIN SPORTS #####". Two is enough —
-// the provider also ships the "## NOW TV SPORT ᵁᴴᴰ ##" form, which a 3+ rule missed.
-const SEPARATOR = /^[#*=─—-]{2,}.*[#*=─—-]{2,}$/
 // Finished/idle event slots — they reappear when renamed for the next event.
 // Two shapes: a leading status tag ("End | Panthers @ Cardinals | …"), and an
 // idle notice anywhere in the name ("AR: DAZN PPV 23 - NO EVENT STREAMING - |
@@ -595,85 +580,6 @@ export function replayAirings(airings: Airing[], now = new Date()): Set<number> 
     }
   }
   return replays
-}
-
-// UFC PPV / Fight-Night replays live in the VOD catalog — the live PPV slots go
-// black once the event window passes. The provider files them under many
-// language prefixes ("EN -", "ES -", "SOC -") and sometimes mis-categorizes them
-// (e.g. Freedom 250 sits under "NORDIC SPORT"), so match by NAME across the whole
-// VOD list, collapse language/date variants to one entry per event (English
-// first, newest upload), and serve them on-demand. The number identifies the card.
-const UFC_VOD_EVENT = /\bUFC\s+(FREEDOM\s+|FIGHT\s*NIGHT\s+|ON\s+\w+\s+)?(\d{1,3})\b/i
-
-function ufcReplays(vod: VodFilm[]): Channel[] {
-  type V = { c: Channel; key: string; lang: number; added: number }
-  const items: V[] = []
-  for (const s of vod) {
-    const name = s.name
-    const m = name.match(UFC_VOD_EVENT)
-    if (!m) continue
-    items.push({
-      key: (m[1] ?? '').toLowerCase().replace(/\s+/g, '') + m[2],
-      lang: languageRank(name),
-      added: s.added,
-      c: {
-        streamId: s.id,
-        name,
-        logo: s.icon,
-        tvgId: '',
-        group: B.ufcVod,
-        isEventSlot: false,
-        vodExt: s.ext,
-      },
-    })
-  }
-  items.sort((a, b) => a.lang - b.lang || b.added - a.added)
-  const seen = new Set<string>()
-  const out: Channel[] = []
-  for (const it of items) {
-    if (seen.has(it.key)) continue
-    seen.add(it.key)
-    out.push(it.c)
-  }
-  return out
-}
-
-// --- 4K/UHD movies (VOD) ---------------------------------------------------
-// The provider marks movie quality on the CATEGORY name, not per title (see claims4K). We take
-// every such category — all languages — as on-demand VOD so the playlist gains a clean,
-// browsable 4K film library beside the sports.
-
-// "NETFLIX MOVIES ⁴ᴷ ³⁸⁴⁰ᴾ ᴰᵒˡᵇʸ ⱽᶦˢᶦᵒⁿ" -> "🎬 NETFLIX MOVIES 4K".
-export function movieGroup(cat: string): string {
-  return `🎬 ${plainCategory(cat)} 4K`
-}
-
-// Every movie in a 4K-marked category, as on-demand VOD (served from /movie/).
-// No tvg-id, so buildEventEpg gives them no (bogus) EPG row.
-function movie4kChannels(vod: VodFilm[], cats: Record<string, string>): Channel[] {
-  const out: Channel[] = []
-  for (const s of vod) {
-    const cat = cats[s.cat]
-    if (!cat || !claims4K(cat)) continue
-    const name = readName(s.name).title
-    if (!name || SEPARATOR.test(name)) continue
-    out.push({
-      streamId: s.id,
-      name,
-      logo: s.icon,
-      tvgId: '',
-      group: movieGroup(cat),
-      isEventSlot: false,
-      vodExt: s.ext,
-    })
-  }
-  return out
-}
-
-/** The on-demand entries (4K movies, UFC replays), from the saved VOD catalogue (refreshed daily, never per build). */
-export async function vodChannels(cfg: XtreamConfig): Promise<Channel[]> {
-  const { cats, films } = await vodCatalogue(cfg)
-  return [...ufcReplays(films), ...movie4kChannels(films, cats)]
 }
 
 // The guide's logos (MyepgGuide.icons), saved by each guide build: the playlist and the app's

@@ -1,8 +1,8 @@
 // The app's view of the provider's whole VOD catalogue (the daily snapshot; see vodCatalogue in
 // provider.ts): the Blu-ray row beside the 4K groups, and search over every film, so a film
 // with no 4K copy ("Eternal Sunshine of the Spotless Mind") can still be found and played.
-import { movieGroup } from './curation.js'
-import { claims4K, plainCategory, readName, vodCatalogue, type VodCatalogue, type XtreamConfig } from './provider.js'
+import type { Channel } from './curation.js'
+import { claims4K, languageRank, plainCategory, readName, SEPARATOR, vodCatalogue, type VodCatalogue, type VodFilm, type XtreamConfig } from './provider.js'
 import { filmTitle } from './tmdb.js'
 
 /** An item in /api/app/movies' shape. */
@@ -122,4 +122,87 @@ export async function searchVod(cfg: XtreamConfig, query: string, limit = 40): P
     .sort((a, b) => Number(b.starts) - Number(a.starts) || better(a, b))
     .slice(0, limit)
     .map((h) => h.item)
+}
+
+// --- VOD channels (the playlist's on-demand entries) -----------------------------
+
+export const UFC_VOD_GROUP = '🎬 UFC PPV Replays (VOD)'
+
+// UFC PPV / Fight-Night replays live in the VOD catalog — the live PPV slots go
+// black once the event window passes. The provider files them under many
+// language prefixes ("EN -", "ES -", "SOC -") and sometimes mis-categorizes them
+// (e.g. Freedom 250 sits under "NORDIC SPORT"), so match by NAME across the whole
+// VOD list, collapse language/date variants to one entry per event (English
+// first, newest upload), and serve them on-demand. The number identifies the card.
+const UFC_VOD_EVENT = /\bUFC\s+(FREEDOM\s+|FIGHT\s*NIGHT\s+|ON\s+\w+\s+)?(\d{1,3})\b/i
+
+function ufcReplays(vod: VodFilm[]): Channel[] {
+  type V = { c: Channel; key: string; lang: number; added: number }
+  const items: V[] = []
+  for (const s of vod) {
+    const name = s.name
+    const m = name.match(UFC_VOD_EVENT)
+    if (!m) continue
+    items.push({
+      key: (m[1] ?? '').toLowerCase().replace(/\s+/g, '') + m[2],
+      lang: languageRank(name),
+      added: s.added,
+      c: {
+        streamId: s.id,
+        name,
+        logo: s.icon,
+        tvgId: '',
+        group: UFC_VOD_GROUP,
+        isEventSlot: false,
+        vodExt: s.ext,
+      },
+    })
+  }
+  items.sort((a, b) => a.lang - b.lang || b.added - a.added)
+  const seen = new Set<string>()
+  const out: Channel[] = []
+  for (const it of items) {
+    if (seen.has(it.key)) continue
+    seen.add(it.key)
+    out.push(it.c)
+  }
+  return out
+}
+
+// --- 4K/UHD movies (VOD) ---------------------------------------------------
+// The provider marks movie quality on the CATEGORY name, not per title (see claims4K). We take
+// every such category — all languages — as on-demand VOD so the playlist gains a clean,
+// browsable 4K film library beside the sports.
+
+// "NETFLIX MOVIES ⁴ᴷ ³⁸⁴⁰ᴾ ᴰᵒˡᵇʸ ⱽᶦˢᶦᵒⁿ" -> "🎬 NETFLIX MOVIES 4K".
+export function movieGroup(cat: string): string {
+  return `🎬 ${plainCategory(cat)} 4K`
+}
+
+// Every movie in a 4K-marked category, as on-demand VOD (served from /movie/).
+// No tvg-id, so buildEventEpg gives them no (bogus) EPG row.
+function movie4kChannels(vod: VodFilm[], cats: Record<string, string>): Channel[] {
+  const out: Channel[] = []
+  for (const s of vod) {
+    const cat = cats[s.cat]
+    if (!cat || !claims4K(cat)) continue
+    const name = readName(s.name).title
+    if (!name || SEPARATOR.test(name)) continue
+    out.push({
+      streamId: s.id,
+      name,
+      logo: s.icon,
+      tvgId: '',
+      group: movieGroup(cat),
+      isEventSlot: false,
+      vodExt: s.ext,
+    })
+  }
+  return out
+}
+
+/** The on-demand entries (4K movies, UFC replays), from the saved VOD catalogue (refreshed daily, never per build). */
+export async function vodChannels(cfg: XtreamConfig): Promise<Channel[]> {
+  const { cats, films } = await vodCatalogue(cfg)
+  return [...ufcReplays(films), ...movie4kChannels(films, cats)]
 }

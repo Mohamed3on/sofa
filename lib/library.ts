@@ -7,7 +7,6 @@
 import { readFile, stat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { writeAtomic } from './fs.js'
-import { vodChannels } from './curation.js'
 import { claims4K, configFromEnv, type XtreamConfig } from './provider.js'
 import { measuredStream, pictureTier, probedPicture, type Tier } from './quality-labels.js'
 import { letterboxdFilms, letterboxdLists, loadScores, storeAt } from './ratings.js'
@@ -16,7 +15,7 @@ import { measuredFilms, showList } from './shows.js'
 import { keptRuntimes, parseTitleId, tmdbEpisodeStills, TMDB_IMG, type Kind } from './tmdb.js'
 import { fromTmdb, knownOf, providerCard, titleCard, unscored, type Known, type LibTitle, type TmdbItem } from './titles.js'
 import { bestEpisodes } from './episode-scores.js'
-import { bestFilmCopies, blurayMovies, filmTitleOf } from './vod.js'
+import { bestFilmCopies, blurayMovies, filmTitleOf, vodChannels } from './vod.js'
 
 export interface Row { id: string; n: string; /** Indexes into Library.titles. */ i: number[] }
 export interface Library { v: 1; src: 'tmdb' | 'provider'; at: string; img: string; gn: Record<string, string>; titles: LibTitle[]; rows: Row[] }

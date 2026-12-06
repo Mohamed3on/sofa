@@ -267,3 +267,20 @@ export function plainCategory(cat: string): string {
     .replace(/\s+/g, ' ')
     .trim()
 }
+
+// Language priority: EN(0) > AR(1) > DE/ES(2) > rest(3). The provider tags
+// language three ways, and mixed-language groups carry all of them: a leading
+// prefix (UK:/US:/ES:), a parenthetical region ("(UK) BBC"), or a trailing code
+// (beIN "... MAX 5 EN" / "... 1 AR") — so an EN/AR feed sorts above DE/ES only if
+// we catch all three (else German wrongly leads on its clean "DE:" prefix alone).
+export function languageRank(s: string): number {
+  const t = s.replace(/^8K[:|]\s*/i, '')
+  if (/^(UK|US|EN)\b/i.test(t) || /\((?:UK|US|EN|GB|IE)\)/i.test(t) || /\bEN\b/.test(t)) return 0
+  if (/^AR\b|عرب|العرب/i.test(t) || /\bAR\b/.test(t)) return 1
+  if (/^(DE|ES)\b/i.test(t) || /\((?:DE|AT|ES)\)/i.test(t)) return 2
+  return 3
+}
+
+// Decorative separator entries like "##### beIN SPORTS #####". Two is enough —
+// the provider also ships the "## NOW TV SPORT ᵁᴴᴰ ##" form, which a 3+ rule missed.
+export const SEPARATOR = /^[#*=─—-]{2,}.*[#*=─—-]{2,}$/

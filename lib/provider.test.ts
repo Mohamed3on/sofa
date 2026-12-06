@@ -1,9 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { vodChannels } from './curation.js'
 import { claims4K, liveList, readName, seriesCatalogue, useProviderFetch, vodCatalogue } from './provider.js'
-import { bestFilmCopies, searchVod } from './vod.js'
+import { bestFilmCopies, searchVod, vodChannels } from './vod.js'
 
 describe('provider names', () => {
   test.each([
