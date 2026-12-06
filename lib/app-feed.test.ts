@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { buildAppFeed, buildAppGuide, guideDescr } from './app-feed.js'
-import { buildM3U, forgetBuiltGuide, withBackupFeeds, withCompetitionGroups, type Channel } from './curation.js'
-import { BACKUP_ID, useProviderFetch } from './provider.js'
+import { buildM3U, forgetBuiltGuide, type Channel } from './curation.js'
+import { lineup } from './lineup.js'
+import { BACKUP_ID, useProviderFetch, type BackupConfig } from './provider.js'
 import { Database } from 'bun:sqlite'
 import { rm } from 'node:fs/promises'
 import { guide as guideRoute } from '../api/app.js'
@@ -13,10 +14,13 @@ const UK = '🏴 Sky Sports & UK Sports'
 const ch = (streamId: number, name: string, tvgId: string, extra: Partial<Channel> = {}): Channel =>
   ({ streamId, name, logo: '', tvgId, group: UK, isEventSlot: false, q: 4, ...extra })
 const byId = (feed: ReturnType<typeof buildAppFeed>, id: number) => feed.channels.filter((c) => c.id === id)
+/** The lineup of [curated] (and B's spares), its 🏆 groups by name and category. */
+const listed = async (curated: Channel[], backup?: BackupConfig) =>
+  (await lineup({ curated: async () => curated, backup, upcoming: async () => new Map() })).channels
 
 describe('app channel feed', () => {
-  test('a 🏆 copy shares its streamId and points home to the original group', () => {
-    const grouped = withCompetitionGroups([ch(900001, 'UK: SKY SPORTS PREMIER LEAGUE HD', 'test.home', { comps: ['pl'] })])
+  test('a 🏆 copy shares its streamId and points home to the original group', async () => {
+    const grouped = await listed([ch(900001, 'UK: SKY SPORTS PREMIER LEAGUE HD', 'test.home', { comps: ['pl'] })])
     const feed = buildAppFeed(cfg, grouped)
     const rows = byId(feed, 900001)
     expect(rows.map((r) => r.group)).toEqual(['🏆 Premier League', UK])
@@ -25,16 +29,16 @@ describe('app channel feed', () => {
     expect(feed.groups).toEqual(['🏆 Premier League', UK])
   })
 
-  test('a Premier League abroad channel appears only in its 🏆 group, with no home group', () => {
+  test('a Premier League abroad channel appears only in its 🏆 group, with no home group', async () => {
     const abroad = ch(900002, 'NZ: SKY SPORT PREMIER LEAGUE', 'test.nz', { group: '🌍 Premier League abroad', comps: ['pl'] })
-    const feed = buildAppFeed(cfg, withCompetitionGroups([abroad]))
+    const feed = buildAppFeed(cfg, await listed([abroad]))
     const rows = byId(feed, 900002)
     expect(rows.map((r) => r.group)).toEqual(['🏆 Premier League'])
     expect(rows[0].home).toBeUndefined()
   })
 
-  test('channels named alike in two countries are two families, both abroad', () => {
-    const feed = buildAppFeed(cfg, withCompetitionGroups([
+  test('channels named alike in two countries are two families, both abroad', async () => {
+    const feed = buildAppFeed(cfg, await listed([
       ch(900003, 'PLAY+: CANAL+ SPORT ᴿᴬᵂ', 'test.pl', { group: '🌍 PL', comps: ['ucl'] }),
       ch(900004, 'SKY: CANAL+ SPORT ᴿᴬᵂ', 'test.cz', { group: '🌍 CZ', comps: ['ucl'] }),
     ]))
@@ -71,7 +75,7 @@ describe('app channel feed', () => {
       ])
     })
     try {
-      const merged = await withBackupFeeds([ch(1, 'VIP: TNT SPORTS 1 RAW', 'TNTSport1.uk'), ch(2, 'NOW: TNT SPORT 1 HD', 'tntsports1.uk', { q: 3 }), ch(3, 'UK: SKY SPORTS NEWS HD', 'SkySportsNews.uk')], backup)
+      const merged = await listed([ch(1, 'VIP: TNT SPORTS 1 RAW', 'TNTSport1.uk'), ch(2, 'NOW: TNT SPORT 1 HD', 'tntsports1.uk', { q: 3 }), ch(3, 'UK: SKY SPORTS NEWS HD', 'SkySportsNews.uk')], backup)
       expect(merged.map((c) => c.streamId)).toEqual([1, 2, BACKUP_ID + 50, 3])
       const feed = buildAppFeed(cfg, merged, backup)
       const b = byId(feed, BACKUP_ID + 50)[0]

@@ -57,7 +57,8 @@
 // Usage: bun scripts/probe-quality.ts [concurrency] [refresh|live] [mins=N]  (creds from env/.env.local)
 import { statSync } from 'node:fs'
 import { guideCompetitions } from '../lib/app-feed.js'
-import { EVENT_ONLY, fetchCuratedChannels, isAbroad, saneFps, withCompetitionGroups, type Channel } from '../lib/curation.js'
+import { EVENT_ONLY, isAbroad, saneFps, type Channel } from '../lib/curation.js'
+import { lineup, providerSources } from '../lib/lineup.js'
 import { configFromEnv, connectionSlots as slotsOf, streamUrl, VPN_HOST } from '../lib/provider.js'
 import { writeAtomic } from '../lib/fs.ts'
 // better() keeps the cache monotonic in refresh mode; the app's readings (/api/app/quality) share these rules.
@@ -89,13 +90,14 @@ const CONC = Math.max(1, requestedConcurrency)
 const cache = allReadings()
 const probed: Readings = {} // what this run changed, for the box to merge
 
-const channels = await fetchCuratedChannels(cfg, false) // live feeds only; VOD is never probed
+// Live feeds only (VOD is never probed), provider A's alone; the lineup's 🏆 groups by name and category give the order.
+const { curated: channels, channels: lineupOrder } = await lineup(providerSources(cfg, { vod: false, spares: false, guide: false }))
 // A feed "matches its marker" when its real height reaches the tier's nominal resolution.
 const nominalH = (q: number) => (q >= 5 ? 2160 : q >= 4 ? 1080 : q >= 3 ? 720 : 0)
 // Probe in playlist order (🏆 groups first), so the channels at the top get checked first; the abroad
 // buckets' feeds (listed only under 🏆 groups, when their picture holds up) after every in-region one.
 const rank = new Map<number, number>()
-for (const c of withCompetitionGroups(channels)) if (!rank.has(c.streamId)) rank.set(c.streamId, rank.size)
+for (const c of lineupOrder) if (!rank.has(c.streamId)) rank.set(c.streamId, rank.size)
 const live = channels.filter((c) => !c.isEventSlot && !c.vodExt)
   .sort((a, b) => Number(isAbroad(a.group)) - Number(isAbroad(b.group)) || (rank.get(a.streamId) ?? 1e9) - (rank.get(b.streamId) ?? 1e9))
 // Re-verify (refresh only): every feed with a stale reading, whatever its marker; ones that

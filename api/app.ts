@@ -26,7 +26,7 @@
 // POST /api/app/state?t=TOKEN — { put: { key: { v, at } } } the owner's state shared by every device; answers all of it.
 import { appendFile, mkdir, rename, stat } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { buildAppFeed, buildAppGuide, guideUpcoming } from '../lib/app-feed.js'
+import { buildAppFeed, buildAppGuide } from '../lib/app-feed.js'
 import { arabp2pSeasonDubs } from '../lib/arabp2p.js'
 import { withEpisodeScores } from '../lib/episode-scores.js'
 import { crestsReady, titleMatch } from '../lib/crests.js'
@@ -34,8 +34,9 @@ import { fixturesReady, judgeFixtures, keptFixtures } from '../lib/fixtures.js'
 import { liveMatches } from '../lib/live-matches.js'
 import { matchWorth, squadValuesReady, teamMarks, teamValues } from '../lib/squad-values.js'
 import { iptvCopies, markInfringing, titleCopies } from '../lib/copies.js'
-import { curatedGuide, fetchCuratedChannels, saneFps, withBackupFeeds, withCompetitionGroups } from '../lib/curation.js'
-import { backupConfigFromEnv, configFromEnv } from '../lib/provider.js'
+import { curatedGuide, saneFps } from '../lib/curation.js'
+import { configFromEnv } from '../lib/provider.js'
+import { lineup, providerSources } from '../lib/lineup.js'
 import { currentHistory, editHistory, historyAnswer, loadHistory, watchedOf, watchlistOf } from '../lib/history.js'
 import { currentLibrary, knownTitles } from '../lib/library.js'
 import { recordBitrate, recordReading, type Meta } from '../lib/quality.js'
@@ -52,9 +53,9 @@ import { logged, noteMark, pendingLogs, type Done } from '../lib/letterboxd-log.
 
 export async function channels() {
   const cfg = configFromEnv()
-  const backup = backupConfigFromEnv()
-  const [curated, upcoming] = await Promise.all([fetchCuratedChannels(cfg, false), guideUpcoming(), crestsReady(), fixturesReady()])
-  const feed = buildAppFeed(cfg, withCompetitionGroups(await withBackupFeeds(curated, backup), upcoming), backup, process.env.REAL_DEBRID_TOKEN, process.env.TORBOX_TOKEN, keptFixtures())
+  const sources = providerSources(cfg, { vod: false })
+  const [{ channels }] = await Promise.all([lineup(sources), crestsReady()])
+  const feed = buildAppFeed(cfg, channels, sources.backup, process.env.REAL_DEBRID_TOKEN, process.env.TORBOX_TOKEN, keptFixtures())
   return feed
 }
 
