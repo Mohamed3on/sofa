@@ -448,6 +448,8 @@ function beinEpgId(id: string, name: string): string {
   // Untagged beIN N / beIN N ENGLISH feeds (ᵁᴴᴰ, F:, BE…) get their channel's id; only beIN 1-2 have an English channel.
   const n = !id && !fr && name.match(/\bbein sp\S*rts? 0?(\d)(?: (eng(?:lish)?|en))?\b(?! *xtra)/i)
   if (n) return n[2] ? (Number(n[1]) <= 2 ? `beINSports${n[1]}En.qa` : '') : `beINSports${n[1]}.qa`
+  // "US: BEIN SPORTS N" carries MENA beIN N's id but not its picture (2026-12-06: US 7 showed beIN 5's Rennes–Brest).
+  if (/^US:/i.test(name) && /^beINSports\d\.qa$/.test(id)) return ''
   return id
 }
 // Mixed categories we take only some channels from. Cat 662 (4K| UHD 3840P) mixes 4K
@@ -835,7 +837,10 @@ async function pullCuratedChannels(cfg: XtreamConfig): Promise<Channel[]> {
       // 4K slots) keep their marker tier when probed low — that's idle filler.
       const pic = channelPicture({ streamId: s.stream_id, name, q, isEventSlot })
       // Event slots get a synthetic id served by /api/epg; others use provider EPG ids
-      const tvgId = isEventSlot ? `ppv.${s.stream_id}` : beinEpgId(String(s.epg_channel_id ?? ''), name)
+      // A guide id has a dot (bbcone.uk); the provider's dotless ones are junk: "TS" sits on 444 unrelated
+      // channels (ON Sport, Kuwait Sports, ESPN NL, ΕΡΤ…), which all showed one Dutch match's guide.
+      const pid = String(s.epg_channel_id ?? '')
+      const tvgId = isEventSlot ? `ppv.${s.stream_id}` : beinEpgId(pid.includes('.') ? pid : '', name)
       const item: Item = {
         q,
         pic,
@@ -1178,6 +1183,7 @@ function resolveMyepgChannel(
   if (!idm) return
   const mid = idm[1]
   if (remap.has(mid)) return
+  if (copiedElsewhere(mid, block)) return
   const sameId = lookups.ids.get(mid.toLowerCase()) // guides vary the case: beinsports3.fr
   let our = sameId === mid ? mid : undefined // exact id — always the same channel
   if (!our) {
@@ -1207,6 +1213,27 @@ function resolveMyepgChannel(
     claimed.add(id)
     if (icon && !icons.has(id)) icons.set(id, icon)
   }
+}
+
+// IPTV Editor's guide lists our feeds under their own names, then the name of the channel whose programmes
+// it copied in, and that is often another channel: ERT Sports 2-4 get ERT Sports 1's, Sky Calcio 1-7 Sky
+// Calcio 10's, a dozen "IT: SKY …" channels (Sportitalia, ACI, Donna TV…) Sky Sport 258's. Such an entry
+// is used only when both names are one channel.
+// Bracketed feed tags ("(KABEL)", "(SOLO EVENTOS)") and "live" don't make another channel; spacing, accents
+// and one letter don't either ("blue Sport D 1", "ČT sport", "TRT SPOR").
+const editorKey = (n: string) =>
+  chanKey(unxml(n).normalize('NFD').replace(/\p{M}/gu, '').replace(/^[A-Z]{2,3}\s*-\s*/, '').replace(/\.[a-z]{2}$/i, '').replace(/\(.*?\)/g, ''))
+    .split(' ').filter((t) => t !== 'live').join('')
+const oneEditApart = (a: string, b: string): boolean => {
+  if (Math.abs(a.length - b.length) > 1) return false
+  let i = 0
+  while (i < a.length && a[i] === b[i]) i++
+  return a.slice(i + 1) === b.slice(i + 1) || a.slice(i) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i)
+}
+function copiedElsewhere(mid: string, block: string): boolean {
+  if (!mid.startsWith('iptveditor.')) return false
+  const [own, copied] = [...block.matchAll(/<display-name[^>]*>([^<]*)<\/display-name>/g)].map((m) => editorKey(m[1]))
+  return copied !== undefined && !oneEditApart(own, copied)
 }
 
 /** A guide <channel>'s logo, unless it is myepg's placeholder. */
