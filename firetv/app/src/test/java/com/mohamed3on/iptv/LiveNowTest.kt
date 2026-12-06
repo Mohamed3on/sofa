@@ -9,12 +9,10 @@ import com.mohamed3on.iptv.data.Programme
 import com.mohamed3on.iptv.data.ProviderRoute
 import com.mohamed3on.iptv.data.LiveEntry
 import com.mohamed3on.iptv.data.LiveNow
-import com.mohamed3on.iptv.data.SameMatch
+import com.mohamed3on.iptv.data.ZapContext
 import com.mohamed3on.iptv.data.liveNow
-import com.mohamed3on.iptv.ui.zapStep
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LiveNowTest {
@@ -77,7 +75,7 @@ class LiveNowTest {
         // Same two teams in any language: one row. Another match at the same time, and a feed naming no teams, stay apart.
         assertEquals(setOf(setOf(1, 2, 4), setOf(3), setOf(5)), live.matches.map { m -> (listOf(m.tune.id) + m.alsoOn.map { it.id }).toSet() }.toSet())
         // Up/Down from any of them walks all three.
-        assertEquals(listOf(1, 2, 4), live.contextFor(c(2)).map { it.id }.sorted())
+        assertEquals(listOf(1, 2, 4), live.contextFor(c(2)).channels.map { it.id }.sorted())
     }
 
     @Test fun anEventSlotNamedInEnglishFoldsUnderItsMatchTitledOtherwise() {
@@ -159,25 +157,54 @@ class LiveNowTest {
         assertEquals(listOf(13, 2), ids(uk1080, ab2160))
     }
 
-    // Up/Down in a Live now context read Live now at each press (#28), so an ended match drops out.
-    @Test fun zapStepsReadLiveNowAsItIs() {
+    private fun entry(tune: Channel, vararg also: Channel) = LiveEntry("m${tune.id}", Programme(0, 7200, "m", "", false, true), tune, tune, alsoOn = also.toList())
+
+    // Full screen: Up/Down (and ⏩/⏪) step through the matches, CH+/CH− through the match's channels, reading Live now
+    // at each press (#28), so an ended match drops out.
+    @Test fun fullScreenStepsReadLiveNowAsItIs() {
         val (a1, a2, b, c) = listOf(1, 2, 3, 4).map { ch(it, "C$it") }
-        fun entry(tune: Channel, vararg also: Channel) = LiveEntry("m${tune.id}", Programme(0, 7200, "m", "", false, true), tune, tune, alsoOn = also.toList())
         val both = LiveNow(listOf(entry(a1, a2), entry(b), entry(c)), emptyList())
-        // Through one match's channels, wrapping
-        val (to, context) = both.zapStep(sameMatch = true, from = a1, down = true)!!
-        assertEquals(a2, to)
-        assertTrue(context is SameMatch)
-        assertEquals(a1, both.zapStep(true, a2, true)!!.first)
-        // Across the matches, one stop per match
-        assertEquals(listOf(b, c), listOf(both.zapStep(false, a1, true)!!.first, both.zapStep(false, b, true)!!.first))
-        // Match a ended: from its channel, its context gives way to the matches, from the first (or last)
+        // Through one match's channels, wrapping; the context is that match
+        assertEquals(a2, both.step(a1, match = false, down = true)!!.channel)
+        assertEquals(a1, both.step(a2, match = false, down = true)!!.channel)
+        assertEquals(ZapContext.Match(listOf(a1, a2)), both.contextFor(a2))
+        // Across the matches, one stop per match, from any channel showing one; wrapping
+        assertEquals(listOf(b, c, b), listOf(both.step(a2, true, true), both.step(b, true, true), both.step(a1, true, true)).map { it!!.channel })
+        assertEquals(a1, both.step(c, true, true)!!.channel)
+        assertEquals(c, both.step(a1, true, false)!!.channel)
+        assertEquals(ZapContext.Matches(listOf(a1, b, c)), both.contextFor(b))
+        // A match on one channel: CH+/CH− go on through the matches
+        assertEquals(c, both.step(b, match = false, down = true)!!.channel)
+        // Match a ended: from its channel, the first (or last) match
         val later = LiveNow(listOf(entry(b), entry(c)), emptyList())
-        assertEquals(b to listOf(b, c), later.zapStep(true, a2, true))
-        assertEquals(c, later.zapStep(false, a1, false)!!.first)
-        // Alone in it: nowhere to go in Live now (the key falls back to the group)
-        assertNull(LiveNow(listOf(entry(b)), emptyList()).zapStep(false, b, true))
-        // Nothing on
-        assertNull(LiveNow(emptyList(), emptyList()).zapStep(false, b, true))
+        assertEquals(b, later.step(a2, match = false, down = true)!!.channel)
+        assertEquals(c, later.step(a1, match = true, down = false)!!.channel)
+        // Alone in it, or nothing on: nowhere to go in Live now (the key falls back to the group)
+        assertNull(LiveNow(listOf(entry(b)), emptyList()).step(b, true, true))
+        assertNull(LiveNow(emptyList(), emptyList()).step(b, true, true))
+    }
+
+    // The list steps from the focused row's match: a fresh press wraps round, a held one stops at the end.
+    @Test fun listStepsWrapOnlyOnAFreshPress() {
+        val (a1, a2, b) = listOf(1, 2, 3).map { ch(it, "C$it") }
+        val live = LiveNow(listOf(entry(a1, a2), entry(b)), emptyList())
+        assertEquals(LiveNow.Step(live.entries[1], b), live.step(a2, match = true, down = true, wrap = false))
+        assertNull(live.step(b, match = true, down = true, wrap = false))
+        assertEquals(a1, live.step(b, match = true, down = true)!!.channel)
+        assertNull(live.step(a2, match = false, down = true, wrap = false))
+        assertEquals(a1, live.step(a2, match = false, down = true)!!.channel)
+        // The same channel under two rows: the step is from the row focused
+        val twice = LiveNow(listOf(entry(a1), entry(b, a1)), emptyList())
+        assertEquals(b, twice.step(a1, match = false, down = false, at = twice.entries[1])!!.channel)
+    }
+
+    // Launch: the last channel when it shows a match on now, else Live now's top match, else nothing (the start group).
+    @Test fun launchStartsOnTheLastChannelOnlyWhenItShowsAMatch() {
+        val (a1, a2, b, other) = listOf(1, 2, 3, 4).map { ch(it, "C$it") }
+        val live = LiveNow(listOf(entry(b), entry(a1, a2)), emptyList())
+        assertEquals(a2, live.startOn(a2))
+        assertEquals(b, live.startOn(other))
+        assertEquals(b, live.startOn(null))
+        assertNull(LiveNow(emptyList(), emptyList()).startOn(other))
     }
 }

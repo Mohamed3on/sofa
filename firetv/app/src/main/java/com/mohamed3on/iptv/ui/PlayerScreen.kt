@@ -87,8 +87,8 @@ import com.mohamed3on.iptv.data.shownTitle
 import com.mohamed3on.iptv.data.groupName
 import com.mohamed3on.iptv.data.isEventOnly
 import com.mohamed3on.iptv.data.LiveNow
+import com.mohamed3on.iptv.data.ZapContext
 import com.mohamed3on.iptv.data.liveNow
-import com.mohamed3on.iptv.data.SameMatch
 import com.mohamed3on.iptv.data.RouteKind
 import com.mohamed3on.iptv.graph
 import com.mohamed3on.iptv.player.AudioState
@@ -136,14 +136,12 @@ import com.mohamed3on.iptv.ui.theme.ProblemCard
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -245,7 +243,7 @@ private fun PlayerChrome(
     val feed = remember(arranged, idle) { if (idle.isEmpty()) arranged else arranged.copy(hidden = idle) }
     var layer by remember { mutableStateOf(Layer.None) }
     // What Up/Down walk: a Live now tune carries its list; a tune from a group carries none (its group).
-    var zapContext by remember { mutableStateOf<List<Channel>?>(null) }
+    var zapContext by remember { mutableStateOf<ZapContext?>(null) }
     val zapLock = remember { Mutex() }
     // The last zap's direction, for the banner's motion; null for a jump (a promoted tile).
     var down by remember { mutableStateOf<Boolean?>(true) }
@@ -310,12 +308,7 @@ private fun PlayerChrome(
         layer = Layer.ChannelList
     }
 
-    /** Live now as it is: the guide can be swapped (and the old file closed) mid-read after a download. */
-    suspend fun currentLiveNow(): LiveNow? {
-        val g = guide
-        val now = System.currentTimeMillis() / 1000
-        return withContext(Dispatchers.IO) { runCatching { feed.liveNow(g?.airingMatches(now).orEmpty(), g?.crests.orEmpty(), now, graph.scores.scores.value) }.getOrNull() }
-    }
+    suspend fun currentLiveNow(): LiveNow? = feed.liveNow(guide, graph.scores.scores.value)
 
     // Launch starts on a Live now match when one is on (MainActivity's startChannel): the list opens on its row there.
     LaunchedEffect(session) {
@@ -344,31 +337,16 @@ private fun PlayerChrome(
             KeyAction.OpenPanel -> layer = Layer.QuickPanel
             KeyAction.OpenRecent -> layer = Layer.Recent
             // One press at a time, so a quick second press steps from where the first landed.
-            is KeyAction.LiveZap -> scope.launch {
-                zapLock.withLock {
-                    val live = currentLiveNow() ?: return@launch
-                    val matches = live.context
-                    val from = session.state.value.requested
-                    // From another channel showing a match, the step is from that match's row.
-                    val step = stepThrough(matches, from?.let { live.matchOf(it)?.tune } ?: from, action.down)
-                    if (matches.isEmpty()) note = from?.identity to "No matches on right now"
-                    // Nothing on in Live now any more: the channel's group, which Up/Down then follow.
-                    val to = step ?: action.orElse?.takeIf { matches.isEmpty() } ?: return@launch run { bannerKick++ }
-                    down = action.down
-                    zapContext = if (step != null) live.contextFor(to) else null
-                    session.zap(to, feed)
-                }
-            }
-            // One press at a time, so a quick second press steps from where the first landed.
             is KeyAction.LiveStep -> scope.launch {
                 zapLock.withLock {
                     val live = currentLiveNow() ?: return@launch
-                    val from = session.state.value.requested ?: return@launch
-                    if (live.context.isEmpty()) note = from.identity to "No matches on right now"
+                    val from = session.state.value.requested
+                    if (live.entries.isEmpty()) note = from?.identity to "No matches on right now"
+                    val step = live.step(from, action.match, action.down)?.channel
                     // Nowhere to go in Live now: the channel's group, which Up/Down then follow.
-                    val (to, context) = live.zapStep(zapContext is SameMatch, from, action.down) ?: (action.orElse ?: return@launch run { bannerKick++ }) to null
+                    val to = step ?: action.orElse ?: return@launch run { bannerKick++ }
                     down = action.down
-                    zapContext = context
+                    zapContext = if (step != null) live.contextFor(to) else null
                     session.zap(to, feed)
                 }
             }
@@ -749,11 +727,11 @@ private fun PlayerChrome(
  */
 @Composable
 private fun Banner(
-    channel: Channel, feed: Feed, guide: GuideDb?, clock: State<Long>, tuning: Boolean, badges: List<String>, note: String?, liveNow: List<Channel>?,
+    channel: Channel, feed: Feed, guide: GuideDb?, clock: State<Long>, tuning: Boolean, badges: List<String>, note: String?, liveNow: ZapContext?,
     health: Health?, info: StreamInfo?,
 ) {
-    val inLiveNow = liveNow?.takeIf { list -> list.any { it.family == channel.family } }
-    val list = inLiveNow ?: feed.channelsIn(channel.group)
+    val inLiveNow = liveNow?.takeIf { z -> z.channels.any { it.family == channel.family } }
+    val list = inLiveNow?.channels ?: feed.channelsIn(channel.group)
     val position = list.indexOfFirst { it.identity == channel.identity }.takeIf { it >= 0 } ?: list.indexOfFirst { it.family == channel.family }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.xl), verticalAlignment = Alignment.CenterVertically) {
         LogoTile(channel, LOGO_SIZE)
@@ -785,8 +763,8 @@ private fun Banner(
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             if (note != null) Text(note, style = Type.headline, maxLines = 1)
             if (health != null) HealthLine(health)
-            if (inLiveNow !is SameMatch) Text(if (inLiveNow != null) "Live now" else groupName(channel.group), style = Type.caption, maxLines = 1)
-            if (position >= 0) Text("${position + 1} of ${list.size}${if (inLiveNow is SameMatch) " channels" else ""}", style = Type.caption.tabular)
+            if (inLiveNow !is ZapContext.Match) Text(if (inLiveNow != null) "Live now" else groupName(channel.group), style = Type.caption, maxLines = 1)
+            if (position >= 0) Text("${position + 1} of ${list.size}${if (inLiveNow is ZapContext.Match) " channels" else ""}", style = Type.caption.tabular)
         }
     }
 }

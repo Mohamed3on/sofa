@@ -98,8 +98,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import com.mohamed3on.iptv.data.liveNow
 import com.mohamed3on.iptv.data.resolve
@@ -365,11 +363,8 @@ class MainActivity : ComponentActivity() {
      */
     private suspend fun startChannel(feed: Feed): Channel? {
         val guide = withTimeoutOrNull(GUIDE_WAIT_MS) { graph.sync.guide.filterNotNull().first() }
-        val live = guide?.let { g ->
-            withContext(Dispatchers.IO) { runCatching { feed.liveNow(g.airingMatches(System.currentTimeMillis() / 1000), g.crests, scores = graph.scores.scores.value) }.getOrNull() }
-        }
-        val last = graph.history.last?.let(feed::resolve)
-        return last?.takeIf { live?.matchOf(it) != null } ?: live?.entries?.firstOrNull()?.tune
+        val live = feed.liveNow(guide, graph.scores.scores.value)
+        return live?.startOn(graph.history.last?.let(feed::resolve))
             ?: when (val action = feed.startAction(graph.history.last)) {
                 is StartAction.Play -> action.channel
                 is StartAction.OpenList -> feed.channelsIn(action.group).firstOrNull()

@@ -1,6 +1,8 @@
 package com.mohamed3on.iptv.data
 
 import com.mohamed3on.iptv.ui.feedFlag
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 /** A Live now row: a confirmed match ([programme] set) or an unconfirmed event slot. [via] is the 🏆 row it was found on. */
@@ -10,23 +12,75 @@ data class LiveEntry(
     val alsoOn: List<Channel> = emptyList(),
 ) {
     val confirmed get() = programme != null
+    /** Every channel showing it, the one it tunes first. */
+    val channels get() = listOf(tune) + alsoOn
 }
 
-/** Live now (R22): confirmed matches, then unconfirmed event slots. */
+/**
+ * What Up/Down walk after a tune from Live now: its matches, or one match's channels (no context: the channel's group).
+ * [channels] are as they were at the tune, for the banner's "2 of 5"; each step reads Live now as it is ([LiveNow.step]).
+ */
+sealed interface ZapContext {
+    val channels: List<Channel>
+    data class Matches(override val channels: List<Channel>) : ZapContext
+    data class Match(override val channels: List<Channel>) : ZapContext
+}
+
+/**
+ * Live now (R22): confirmed matches, then unconfirmed event slots. It answers every step through it, for the full-screen
+ * keys, the channel list's and launch alike.
+ */
 data class LiveNow(val matches: List<LiveEntry>, val slots: List<LiveEntry>) {
-    val entries get() = matches + slots
-    /** The zap context a Live now tune carries: Up/Down walk these, one stop per channel. */
-    val context get() = entries.map { it.tune }.distinctBy { it.family }
+    val entries = matches + slots
 
     /** The match [channel] shows, as its row's channel or one listed under it. */
-    fun matchOf(channel: Channel) = entries.firstOrNull { e -> e.tune.family == channel.family || e.alsoOn.any { it.family == channel.family } }
+    fun matchOf(channel: Channel) = entries.firstOrNull { e -> e.channels.any { it.family == channel.family } }
 
-    /** What Up/Down walk after tuning [channel]: the channels showing its match when there are several, else [context]. */
-    fun contextFor(channel: Channel): List<Channel> = matchOf(channel)?.takeIf { it.alsoOn.isNotEmpty() }?.let { SameMatch(listOf(it.tune) + it.alsoOn) } ?: context
+    /** What Up/Down walk after tuning [channel]: the channels showing its match when there are several, else the matches. */
+    fun contextFor(channel: Channel): ZapContext =
+        matchOf(channel)?.channels?.takeIf { it.size > 1 }?.let(ZapContext::Match) ?: ZapContext.Matches(entries.map { it.tune }.distinctBy { it.family })
+
+    /** Where launch starts: [last] when it shows a match on now, else the top match; null with nothing on. */
+    fun startOn(last: Channel?): Channel? = last?.takeIf { matchOf(it) != null } ?: entries.firstOrNull()?.tune
+
+    /** Where a step lands: the match, and the channel to tune. */
+    data class Step(val match: LiveEntry, val channel: Channel)
+
+    /**
+     * One step [down] (or up) from [from], a channel of [at] (its match, unless the list says which row): to the next
+     * match's first channel when [match], else to its match's next channel, or on through the matches when it shows on
+     * one. From outside Live now, the first (or last) match. Wraps round at the ends when [wrap]; null with nowhere to go.
+     */
+    fun step(from: Channel?, match: Boolean, down: Boolean, wrap: Boolean = true, at: LiveEntry? = from?.let(::matchOf)): Step? {
+        val i = entries.indexOf(at)
+        if (at == null || i < 0) return (if (down) entries.firstOrNull() else entries.lastOrNull())?.let { Step(it, it.tune) }
+        if (!match && at.channels.size > 1) return at.channels.next(at.channels.indexOfFirst { it.family == from?.family }, down, wrap)?.let { Step(at, it) }
+        return entries.next(i, down, wrap)?.let { Step(it, it.tune) }
+    }
 }
 
-/** One match's channels as a zap context, so the banner can say so. */
-class SameMatch(channels: List<Channel>) : List<Channel> by channels
+/** The item after (or before) the [i]th, wrapping round when [wrap]; null when there is none. */
+private fun <T> List<T>.next(i: Int, down: Boolean, wrap: Boolean): T? {
+    val j = i + if (down) 1 else -1
+    return if (size < 2 || (!wrap && j !in indices)) null else this[j.mod(size)]
+}
+
+/**
+ * Live now at [nowSec] from [guide] (with [until], every match of the day airing before then), off the main thread; null
+ * when the guide was swapped (and the old file closed) mid-read after a download. The one way launch, the player and the
+ * channel list work it out.
+ */
+suspend fun Feed.liveNow(guide: GuideDb?, scores: Map<String, MatchState>, nowSec: Long = System.currentTimeMillis() / 1000, until: Long? = null): LiveNow? =
+    withContext(Dispatchers.IO) {
+        runCatching {
+            val airing = when {
+                guide == null -> emptyList()
+                until == null -> guide.airingMatches(nowSec)
+                else -> guide.dayMatches(nowSec, until)
+            }
+            liveNow(airing, guide?.crests.orEmpty(), nowSec, scores)
+        }.getOrNull()
+    }
 
 /**
  * Live now from the guide's [airing] matches: one row per (normalized title, start) on a channel in a

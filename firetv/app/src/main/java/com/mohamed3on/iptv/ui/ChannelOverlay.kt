@@ -131,7 +131,7 @@ import com.mohamed3on.iptv.data.TROPHY
 import com.mohamed3on.iptv.data.shownTitle
 import com.mohamed3on.iptv.data.groupName
 import com.mohamed3on.iptv.data.liveNow
-import com.mohamed3on.iptv.data.SameMatch
+import com.mohamed3on.iptv.data.ZapContext
 import com.mohamed3on.iptv.data.dayEnd
 import com.mohamed3on.iptv.ui.theme.StatusPill
 import com.mohamed3on.iptv.data.prepareSearch
@@ -401,13 +401,13 @@ fun ChannelOverlay(
     guide: GuideDb?,
     clock: State<Long>,
     current: Channel?,
-    context: List<Channel>?,
+    context: ZapContext?,
     open: Boolean,
     opens: Int,
     memory: ListMemory,
     startInGroups: Boolean,
-    onPick: (channel: Channel, context: List<Channel>?) -> Unit,
-    onPreview: ((channel: Channel, context: List<Channel>?) -> Unit)?,
+    onPick: (channel: Channel, context: ZapContext?) -> Unit,
+    onPreview: ((channel: Channel, context: ZapContext?) -> Unit)?,
     modifier: Modifier = Modifier,
     updateRow: LazyListScope.() -> Unit = {},
     entrance: () -> Float = { 1f },
@@ -434,18 +434,9 @@ fun ChannelOverlay(
     LaunchedEffect(feed, guide, open) {
         if (!open) return@LaunchedEffect
         snapshotFlow { clock.value }.collectLatest { now ->
-            // The guide can be swapped (and the old file closed) mid-read after a download: keep what is shown.
-            val crests = guide?.crests.orEmpty()
-            live = withContext(Dispatchers.IO) {
-                val airing = if (guide == null) emptyList() else runCatching { guide.airingMatches(now) }.getOrNull()
-                // With the guide's crests, as the player's Live now: one match titled in two languages that share no
-                // word ("Germany vs Netherlands", "Tyskland - Nederland") is then one row, not two.
-                airing?.let { feed.liveNow(it, crests, now, scores.value) }
-            } ?: return@collectLatest
-            today = withContext(Dispatchers.IO) {
-                val airing = if (guide == null) emptyList() else runCatching { guide.dayMatches(now, dayEnd(now)) }.getOrNull()
-                airing?.let { feed.liveNow(it, crests, now, scores.value).matches }
-            } ?: return@collectLatest
+            // A guide swapped mid-read (null) keeps what is shown.
+            live = feed.liveNow(guide, scores.value, now) ?: return@collectLatest
+            today = feed.liveNow(guide, scores.value, now, until = dayEnd(now))?.matches ?: return@collectLatest
         }
     }
 
@@ -453,7 +444,7 @@ fun ChannelOverlay(
         mutableStateOf(
             when {
                 memory.inSearch && !startInGroups -> SearchSource
-                current != null && context?.any { it.identity == current.identity } == true -> LiveSource
+                current != null && context?.channels?.any { it.identity == current.identity } == true -> LiveSource
                 else -> GroupSource(current?.group ?: feed.groups.first())
             },
         )
@@ -770,7 +761,7 @@ fun ChannelOverlay(
     }
 
     /** A row chosen: tuned behind the list to preview it, or, when it is the one playing, watched full screen. */
-    fun choose(channel: Channel, context: List<Channel>?) {
+    fun choose(channel: Channel, context: ZapContext?) {
         val preview = onPreview
         if (preview != null && channel.family != playing?.family) preview(channel, context) else onPick(channel, context)
     }
@@ -990,23 +981,17 @@ fun ChannelOverlay(
                     // Live now, as full screen: Up/Down the next or previous match (its first channel), CH+/CH− through the
                     // match's own channels (CH+ up the list, as Up is). A fresh press wraps round; a held one stops at the end.
                     val starts = if (source == LiveSource && (channelKey || upDown)) items?.let { l -> l.indices.filter { i -> l[i] is MatchItem || l[i] is LiveItem } } else null
-                    if (!starts.isNullOrEmpty() && !onKeyboard) {
+                    val now = live
+                    if (!starts.isNullOrEmpty() && now != null && !onKeyboard) {
                         val list = items!!
                         if (it.type == KeyEventType.KeyDown) {
+                            val entry = { j: Int -> when (val row = list[starts[j]]) { is MatchItem -> row.entry; else -> (row as LiveItem).entry } }
                             val k = starts.indexOfLast { i -> i <= focusedIndex }.coerceAtLeast(0)
-                            val rows = { j: Int -> (starts[j] until (starts.getOrNull(j + 1) ?: list.size)).filter { i -> list[i].focusable } }
-                            val held = it.nativeKeyEvent.repeatCount > 0
-                            if (upDown) {
-                                val step = if (code == AndroidKeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
-                                val to = (1..starts.size).asSequence().map { n -> k + n * step }
-                                    .takeWhile { j -> !held || j in starts.indices }
-                                    .firstNotNullOfOrNull { j -> rows(j.mod(starts.size)).firstOrNull() }
-                                to?.let { i -> focusChannels(i) }
-                            } else {
-                                val r = rows(k)
-                                val at = r.indexOf(focusedIndex)
-                                val j = at + if (code == AndroidKeyEvent.KEYCODE_CHANNEL_DOWN) 1 else -1
-                                if (r.size > 1 && (!held || j in r.indices)) focusChannels(r[j.mod(r.size)])
+                            val down = code == AndroidKeyEvent.KEYCODE_DPAD_DOWN || code == AndroidKeyEvent.KEYCODE_CHANNEL_DOWN
+                            val step = now.step(list.getOrNull(focusedIndex)?.target, match = upDown, down = down, wrap = it.nativeKeyEvent.repeatCount == 0, at = entry(k))
+                            starts.indices.firstOrNull { j -> entry(j) == step?.match }?.let { j ->
+                                val rows = (starts[j] until (starts.getOrNull(j + 1) ?: list.size)).filter { i -> list[i].focusable }
+                                (rows.firstOrNull { i -> list[i].target?.family == step!!.channel.family } ?: rows.firstOrNull())?.let { i -> focusChannels(i) }
                             }
                         }
                         return@onKeyEvent true
@@ -1128,7 +1113,7 @@ fun ChannelOverlay(
                                     // Up/Down full screen then walk this match's channels, else the channel's group.
                                     TodayRow(
                                         item.entry, clock, playing = on, watchHint = watchHint && on, focus = focus, onFocused = onFocused,
-                                        onClick = { choose(item.entry.tune, item.entry.alsoOn.takeIf { it.isNotEmpty() }?.let { SameMatch(listOf(item.entry.tune) + it) }) },
+                                        onClick = { choose(item.entry.tune, item.entry.channels.takeIf { it.size > 1 }?.let(ZapContext::Match)) },
                                     )
                                 }
                                 NoMatches -> Text("No matches on right now", style = Type.body, modifier = Modifier.padding(horizontal = Space.m, vertical = Space.m))
