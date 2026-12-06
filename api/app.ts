@@ -29,10 +29,10 @@ import { dirname } from 'node:path'
 import { buildAppFeed, buildAppGuide } from '../lib/app-feed.js'
 import { arabp2pSeasonDubs } from '../lib/arabp2p.js'
 import { withEpisodeScores } from '../lib/episode-scores.js'
-import { crestsReady, titleMatch } from '../lib/crests.js'
+import { titleMatch } from '../lib/crests.js'
+import { football } from '../lib/football.js'
 import { fixturesReady, judgeFixtures, keptFixtures } from '../lib/fixtures.js'
 import { liveMatches } from '../lib/live-matches.js'
-import { matchWorth, squadValuesReady, teamMarks, teamValues } from '../lib/squad-values.js'
 import { iptvCopies, markInfringing, titleCopies } from '../lib/copies.js'
 import { curatedGuide, saneFps } from '../lib/curation.js'
 import { configFromEnv } from '../lib/provider.js'
@@ -54,28 +54,28 @@ import { logged, noteMark, pendingLogs, type Done } from '../lib/letterboxd-log.
 export async function channels() {
   const cfg = configFromEnv()
   const sources = providerSources(cfg, { vod: false })
-  const [{ channels }] = await Promise.all([lineup(sources), crestsReady()])
-  const feed = buildAppFeed(cfg, channels, sources.backup, process.env.REAL_DEBRID_TOKEN, process.env.TORBOX_TOKEN, keptFixtures())
+  const [{ channels }, fb] = await Promise.all([lineup(sources), football()])
+  const feed = buildAppFeed(cfg, channels, sources.backup, process.env.REAL_DEBRID_TOKEN, process.env.TORBOX_TOKEN, keptFixtures(), fb)
   return feed
 }
 
 export async function guide() {
-  const [{ channels, xml }] = await Promise.all([curatedGuide(), crestsReady(), fixturesReady(), squadValuesReady()])
-  const body = buildAppGuide(channels, xml, Date.now(), titleMatch, keptFixtures(), teamValues(), teamMarks())
+  const [{ channels, xml }, fb] = await Promise.all([curatedGuide(), football(), fixturesReady()])
+  const body = buildAppGuide(channels, xml, Date.now(), titleMatch, keptFixtures(), fb)
   void judgeFixtures() // the titles this build couldn't place, for the next
   return new Response(body, { headers: { 'Content-Type': 'application/gzip' } })
 }
 
 /**
- * Today's scores, each with what ranks and badges it now: [worth] both sides' value in € millions as [matchWorth] raises it, [homeMark] and
+ * Today's scores, each with what ranks and badges it now: [worth] both sides' value in € millions as [Football.worth] raises it, [homeMark] and
  * [awayMark] their form and points gap. The app polls this every 30 s, which also keeps SquadStat's numbers read
- * every 15 minutes ([teamValues] reads them again when due), so a change reaches Live now within a minute or two.
+ * every 15 minutes ([football] reads them again when due), so a change reaches Live now within a minute or two.
  */
 export async function matches() {
-  const [scores, values, marks] = [await liveMatches(), teamValues(), teamMarks()]
+  const [scores, fb] = await Promise.all([liveMatches(), football()])
   return Object.fromEntries(Object.entries(scores).map(([key, m]) => {
     const [home, away] = key.split('|')
-    return [key, { ...m, worth: matchWorth(home, away, values, marks), homeMark: marks[home], awayMark: marks[away] }]
+    return [key, { ...m, worth: fb.worth(home, away), homeMark: fb.marks[home], awayMark: fb.marks[away] }]
   }))
 }
 

@@ -5,7 +5,8 @@
 // programmes go by the guide's own rules as before.
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { espnKey, espnTeamKey, espnTeamLeagues, type EspnTeam, type TitleMatch } from './crests.js'
+import type { TitleMatch } from './crests.js'
+import { espnKey, espnTeamKey, espnTeamLeagues, type EspnTeam } from './football.js'
 import { fixtureTeams, LEAGUE_COMP, namedCompetitions, YOUTH } from './match.js'
 import { askJev, type JevQuestion } from './jev.js'
 import { writeAtomic, jsonFile } from './fs.js'

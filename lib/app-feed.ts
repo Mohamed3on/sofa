@@ -8,7 +8,7 @@ import type { TitleMatch } from './crests.js'
 import { fixtureCrests, fixturesVersion, fixtureVerdict, judgeFixtures, keptFixtures, slotFixture, type Fixtures } from './fixtures.js'
 import { medianMbps, qualityOf } from './quality.js'
 import { flakyRank } from './flaky.js'
-import { matchWorth, type TeamMark } from './squad-values.js'
+import type { Football } from './football.js'
 
 export interface AppChannel {
   id: number
@@ -74,7 +74,7 @@ function badges(streamId: number): string[] {
   return out
 }
 
-export function buildAppFeed(cfg: XtreamConfig, channels: Channel[], backup?: BackupConfig, realDebrid?: string, torbox?: string, fx?: Fixtures): AppFeed {
+export function buildAppFeed(cfg: XtreamConfig, channels: Channel[], backup?: BackupConfig, realDebrid?: string, torbox?: string, fx?: Fixtures, football?: Football): AppFeed {
   const live = channels.filter((c) => !c.vodExt)
   const home = new Map<number, string>()
   for (const c of live) if (!isComp(c.group) && !home.has(c.streamId)) home.set(c.streamId, c.group)
@@ -92,7 +92,7 @@ export function buildAppFeed(cfg: XtreamConfig, channels: Channel[], backup?: Ba
   const slots = new Map<string, { fixture?: true; kickoff?: number; comp?: string }>()
   const slotMatch = (name: string) => {
     if (!slots.has(name)) {
-      const f = fx && slotFixture(fx, name)
+      const f = fx && slotFixture(fx, name, undefined, football?.teamKey, football?.teamLeagues)
       slots.set(name, f === 'stale' ? {} : f ? { fixture: true, kickoff: f.kickoff, comp: compGroup.get(f.comp)! } : { fixture: true })
     }
     return slots.get(name)!
@@ -161,7 +161,7 @@ export function guideDescr(title: string, raw: string): string {
  * ago are dropped. With [crests], a crests table gives each such match title's two crests
  * (home, away, either null), for the app's match rows, and its teams' keys (/api/app/matches files
  * live scores under "home_key|away_key") and short names; an app before it never reads the table,
- * and one before the keys reads only the first three columns; its worth, the match's [matchWorth], ranks Live now.
+ * and one before the keys reads only the first three columns; its worth, the match's [Football.worth], ranks Live now.
  * [values] (team key → squad value, € millions) is the team_values table; an app before it never reads it. [marks] add each club's form and points
  * gap in its league to its row, which the app shows as badges; an app before them reads only the first two columns.
  */
@@ -250,7 +250,7 @@ export async function guideUpcoming(): Promise<Map<string, Map<string, number>>>
   }
 }
 
-export function buildAppGuide(channels: Channel[], xmltv: string, now = Date.now(), crests?: (title: string, onNow: boolean) => TitleMatch | null, fx?: Fixtures, values: Record<string, number> = {}, marks: Record<string, TeamMark> = {}): Uint8Array {
+export function buildAppGuide(channels: Channel[], xmltv: string, now = Date.now(), crests?: (title: string, onNow: boolean) => TitleMatch | null, fx?: Fixtures, football?: Football): Uint8Array {
   const db = new Database(':memory:')
   db.run(`CREATE TABLE programmes (tvg_id TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
     title TEXT NOT NULL, norm TEXT NOT NULL, descr TEXT NOT NULL, synthetic INTEGER NOT NULL, match INTEGER NOT NULL, comp TEXT)`)
@@ -258,7 +258,7 @@ export function buildAppGuide(channels: Channel[], xmltv: string, now = Date.now
   const { rows, replays, comps, cutoff, verdicts } = guideCompetitions(channels, xmltv, now, fx)
   db.run('CREATE TABLE crests (title TEXT PRIMARY KEY, home TEXT, away TEXT, home_key TEXT, away_key TEXT, home_name TEXT, away_name TEXT, worth REAL)')
   const crest = db.prepare('INSERT OR IGNORE INTO crests VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-  const worth = (m: { homeKey?: string | null; awayKey?: string | null }) => m.homeKey && m.awayKey ? matchWorth(m.homeKey, m.awayKey, values, marks) : null
+  const worth = (m: { homeKey?: string | null; awayKey?: string | null }) => football && m.homeKey && m.awayKey ? football.worth(m.homeKey, m.awayKey) : null
   db.transaction(() => {
     rows.forEach((r, i) => {
       if (!(r.stop > cutoff) || r.stop <= r.start) return // gone, or a zero-length entry that never airs
@@ -282,7 +282,7 @@ export function buildAppGuide(channels: Channel[], xmltv: string, now = Date.now
   db.run('CREATE TABLE team_values (key TEXT PRIMARY KEY, value REAL NOT NULL, form TEXT, gap REAL, league TEXT)')
   const value = db.prepare('INSERT INTO team_values VALUES (?, ?, ?, ?, ?)')
   db.transaction(() => {
-    for (const [k, v] of Object.entries(values)) { const m = marks[k]; value.run(k, v, m?.form ?? null, m?.gap ?? null, m?.league ?? null) }
+    for (const [k, v] of Object.entries(football?.values ?? {})) { const m = football!.marks[k]; value.run(k, v, m?.form ?? null, m?.gap ?? null, m?.league ?? null) }
   })()
   db.run('CREATE INDEX programmes_channel ON programmes (tvg_id, start)')
   db.run('CREATE INDEX programmes_start ON programmes (start)')

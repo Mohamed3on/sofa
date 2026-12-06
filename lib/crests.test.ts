@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { nationKey, pickCrest } from './crests.js'
+import { pickCrest } from './crests.js'
+import { nationKey } from './football.js'
 import { fixtureTeams, teamNameKey } from './match.js'
 
 test('a crest is taken only from a football team of that name, never a near miss', () => {

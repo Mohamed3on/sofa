@@ -1,7 +1,7 @@
 // Today's football as the app's match rows show it: score and clock ("67'", "HT", "FT", kick-off "20:00"), from ESPN's
 // keyless scoreboards for the leagues the crests come from (ESPN_LEAGUES). Asked only while the app asks (it polls on
 // live TV), at most every 30 s while a match is on or due, else every 10 minutes; kept in memory.
-import { espnKey, type EspnTeam } from './crests.js'
+import { espnKey, type EspnTeam } from './football.js'
 import { ESPN_LEAGUES } from './match.js'
 import { getJson } from './http.js'
 
