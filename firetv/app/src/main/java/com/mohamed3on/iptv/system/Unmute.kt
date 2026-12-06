@@ -12,6 +12,7 @@ import android.content.pm.ServiceInfo
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 
 /**
@@ -24,8 +25,13 @@ import androidx.core.content.ContextCompat
 class Unmute : Service() {
     private val audio by lazy { getSystemService(AudioManager::class.java) }
     private val main = Handler(Looper.getMainLooper())
+    // When the last Mute went out. A Beam idle for hours takes ~5 s to answer it, and a second Mute sent in that time
+    // (more presses while it still reads muted) undoes the first, so the bar gets one Mute per wait.
+    private var sentAt = -WAIT
     private val toggle = Runnable {
-        if (audio.isStreamMute(AudioManager.STREAM_MUSIC)) audio.adjustSuggestedStreamVolume(AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI)
+        if (!audio.isStreamMute(AudioManager.STREAM_MUSIC)) return@Runnable
+        audio.adjustSuggestedStreamVolume(AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI)
+        sentAt = SystemClock.uptimeMillis()
     }
     // The bar's last reported volume (0 if muted now): muting sends a broadcast whose own previous value is lower, so that reads as a rise.
     private var heard = 0
@@ -35,7 +41,7 @@ class Unmute : Service() {
             val volume = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", 0)
             val up = volume > heard
             heard = volume
-            if (!up || !audio.isStreamMute(AudioManager.STREAM_MUSIC)) return
+            if (!up || !audio.isStreamMute(AudioManager.STREAM_MUSIC) || SystemClock.uptimeMillis() - sentAt < WAIT) return
             // From the last of a run of presses, so a held key toggles once.
             main.removeCallbacks(toggle)
             main.postDelayed(toggle, 500)
@@ -67,6 +73,8 @@ class Unmute : Service() {
     }
 
     companion object {
+        private const val WAIT = 10_000L
+
         fun start(context: Context) {
             context.startForegroundService(Intent(context, Unmute::class.java))
         }
