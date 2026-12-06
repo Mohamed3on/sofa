@@ -54,19 +54,19 @@ describe('TV listings', () => {
   test('a listed match goes into its channels\' guides; one the site gives other channels comes out', () => {
     const ch = (streamId: number, name: string, tvgId: string, group: string): Channel => ({ streamId, name, logo: '', tvgId, group, isEventSlot: false, q: 4 })
     const channels = [ch(1, 'ES: MOVISTAR LALIGA ʰᵉᵛᶜ', 'mlaliga.es', '🇪🇸 Spanish Sports'), ch(2, 'VIP: LALIGA TV ᴿᴬᵂ', 'laligatv', '🏴 Sky Sports & UK Sports'),
-      ch(3, 'VIP: PREMIER SPORT 1 ᴿᴬᵂ', 'ps1.uk', '🏴 Sky Sports & UK Sports')]
+      ch(3, 'VIP: PREMIER SPORT 1 ᴿᴬᵂ', 'ps1.uk', '🏴 Sky Sports & UK Sports'), ch(4, 'VIP: SKY SPORTS FOOTBALL ᴿᴬᵂ', 'ssf.uk', '🏴 Sky Sports & UK Sports')]
     const placed = placeListings(channels, [
       { home: '🇪🇸 Spanish Sports', listings: parseListings(page('08/11/2026', '21:00', 'La Liga EA Sports', 'At. Madrid - FC Barcelona', ['M+ LALIGA (M54 O110)']), 'Europe/Madrid') },
       { home: '🏴 Sky Sports & UK Sports', listings: [
-        ...parseListings(page('08/11/2026', '20:00', 'LaLiga', 'Atl. Madrid - Barcelona', ['Premier Sports 1']), 'Europe/London'),
+        ...parseListings(page('08/11/2026', '20:00', 'LaLiga', 'Atl. Madrid - Barcelona', ['Premier Sports 1', 'Sky Sports Football']), 'Europe/London'),
         ...parseListings(page('08/11/2026', '17:30', 'LaLiga', 'Celta Vigo - Levante', ['LaLiga TV']), 'Europe/London'),
       ] },
     ])
     const prog = (id: string, start: string, stop: string, title: string) => `<programme start="20261108${start}00 +0000" stop="20261108${stop}00 +0000" channel="${id}"><title>${title}</title></programme>`
     const myepg = {
       programmes: [prog('mlaliga.es', '1700', '2359', 'Movistar LaLiga UHD'), prog('laligatv', '2000', '2200', 'LALIGA: Atlético de Madrid vs FC Barcelona'),
-        prog('ps1.uk', '1955', '2200', 'Live LALIGA: Atletico Madrid v Barcelona')],
-      covered: new Set(['mlaliga.es', 'laligatv', 'ps1.uk']),
+        prog('ps1.uk', '1955', '2200', 'Live LALIGA: Atletico Madrid v Barcelona'), prog('ssf.uk', '1945', '2200', 'EFL 26/27: Bristol City v Swansea')],
+      covered: new Set(['mlaliga.es', 'laligatv', 'ps1.uk', 'ssf.uk']),
       icons: new Map(),
     }
     const programmes = (id: string) => [...buildEventEpg(channels, '', myepg, placed).matchAll(new RegExp(`<programme start="\\d{8}(\\d{4})\\d\\d \\+0000" stop="\\d{8}(\\d{4})\\d\\d \\+0000" channel="${id}"><title>([^<]*)`, 'g'))].map((m) => `${m[1]}-${m[2]} ${m[3]}`)
@@ -75,5 +75,7 @@ describe('TV listings', () => {
     // the UK site has it on Premier Sports, and knows LaLiga TV (Celta vs Levante), so LaLiga TV's claim goes, and the match the site gives it comes in
     expect(programmes('laligatv')).toEqual(['1730-1930 Celta Vigo vs Levante - LaLiga'])
     expect(programmes('ps1.uk')).toEqual(['1955-2200 Live LALIGA: Atletico Madrid v Barcelona'])
+    // a guide naming another match then keeps it: the site is the one that is wrong
+    expect(programmes('ssf.uk')).toEqual(['1945-2200 EFL 26/27: Bristol City v Swansea'])
   })
 })

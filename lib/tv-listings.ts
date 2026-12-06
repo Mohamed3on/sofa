@@ -128,6 +128,8 @@ const names = (title: string, sides: [string[], string[]]) => named(title, sides
 // A fixture ("X v Y", "X - Y", "X × Y") whose teams the words can't settle against [sides]: it names one side
 // (the other spelled another way), or it is in another script, where no word can match.
 const FIXTURE = /\S\s+(?:v|vs\.?|x|×|-|–|—|@)\s+\S|\S×\S/i
+// A fixture for sure: "Futebol - Liga Francesa" is a dash, not two sides.
+const VERSUS = /\S\s+(?:v|vs\.?|×|@)\s+\S|\S×\S/i
 const OTHER_SCRIPT = /[\p{Script=Arabic}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Hebrew}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
 const unsettled = (title: string, sides: [string[], string[]]) =>
   couldBeLiveMatch(title) && FIXTURE.test(title) && (OTHER_SCRIPT.test(title) || named(title, sides).some(Boolean))
@@ -165,6 +167,12 @@ export function applyListings(
     })
     if (p.ids.has(id)) {
       if (shown.length) continue
+      // A listed match lasts until the guide's next named match: a guide naming another match is right where the site
+      // is wrong (2026-12-06, against the picture: Sky Sports Football showed its guide's Bristol City v Swansea, not the
+      // UK site's Spurs–Arsenal; beIN 4 its Getafe vs Valencia, not the Arab site's Trabzonspor), and one starting
+      // later takes over then (Czech Sport 1: the site's Juventus–Udinese, then its guide's NFL).
+      const stop = Math.min(p.start + MATCH_MS, ...blocks.filter((b) => during(b) && at(b, 'stop') - p.start >= 15 * 60_000 && VERSUS.test(title(b)) && couldBeLiveMatch(title(b))).map((b) => at(b, 'start')))
+      if (stop - p.start < 15 * 60_000) continue
       out = out.flatMap((b) => {
         const s = at(b, 'start'), e = at(b, 'stop')
         if (!(s < stop && e > p.start)) return [b]
