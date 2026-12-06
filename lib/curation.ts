@@ -1435,10 +1435,10 @@ export function buildEventEpg(
   const lateKeys = new Set<string>()
   const okKeys = new Set<string>()
   const at = xmltvAt
-  const progKey = (block: string) => {
+  const progKey = (block: string, shift = 0) => {
     const start = at(block, 'start')
     const title = block.match(/<title[^>]*>([^<]*)/)?.[1]
-    return !Number.isNaN(start) && title ? `${title.replace(/\s+/g, ' ').trim()}|${start}` : ''
+    return !Number.isNaN(start) && title ? `${title.replace(/\s+/g, ' ').trim()}|${start + shift}` : ''
   }
   const lessThree = (block: string) =>
     block.replace(/\b(start|stop)="(\d{14}) ?([+-])(\d\d)(\d\d)"/g, (_, k, ts, sign, hh, mm) => {
@@ -1473,7 +1473,10 @@ export function buildEventEpg(
   const lateness = new Map<string, number>() // our tvg-id -> late-clock hits minus right-clock hits
   for (const [id, p] of blocks) {
     const k = progKey(p)
-    const d = lateKeys.has(k) ? 1 : okKeys.has(k) ? -1 : 0
+    // A programme the late clock also has 3h later is on the right one. Hourly filler is on both at once
+    // (beIN XTRA's "For Live And Exclusive Coverage…": the right-clock guide of SS: beIN XTRA 1 was moved 3h early).
+    const late = lateKeys.has(k), right = okKeys.has(k) || lateKeys.has(progKey(p, 3 * 3600_000))
+    const d = late === right ? 0 : late ? 1 : -1
     if (d) lateness.set(id, (lateness.get(id) ?? 0) + d)
   }
   for (const [id, p] of blocks) real(id, (lateness.get(id) ?? 0) > 0 ? lessThree(p) : p)

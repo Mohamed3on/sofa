@@ -106,6 +106,16 @@ describe('sibling feeds', () => {
     expect(xml).toContain('start="20261020163000 +0000" stop="20261020163000 +0000" channel="sx.2"')
   })
 
+  test('EPG: hourly filler sits on both Qatari clocks and moves no guide', () => {
+    const filler = (id: string, h: number) =>
+      `<programme start="202610201${h}0000 +0000" stop="202610201${h + 1}0000 +0000" channel="${id}"><title>beIN SPORTS XTRA</title></programme>`
+    // the provider's late clock, and a myepg mirror of the right one: 3h earlier, so most hours line up
+    const provider = [3, 4, 5, 6, 7, 8].map((h) => filler('beINSportsXtra1.qa', h)).join('')
+    const myepg = { programmes: [0, 1, 2, 3, 4, 5].map((h) => filler('sx.1', h)), covered: new Set(['sx.1']), icons: new Map() }
+    const ch = { streamId: 1, name: 'SS: beIN SPORTS XTRA 1', logo: '', tvgId: 'sx.1', group: 'ar', isEventSlot: false, q: 4 }
+    expect(buildEventEpg([ch], provider, myepg)).toContain('start="20261020150000 +0000" stop="20261020160000 +0000" channel="sx.1"')
+  })
+
   test('EPG: the provider continues a channel where its myepg schedule runs out', () => {
     const prog = (start: string, stop: string, title: string, off = '+0000') =>
       `<programme start="${start} ${off}" stop="${stop} ${off}" channel="B1.qa"><title>${title}</title></programme>`
