@@ -17,6 +17,7 @@
 import { audioRank, detailRank, qualityOf } from './quality.js'
 import { flakyRank } from './flaky.js'
 import { jsonFile, writeAtomic } from './fs.js'
+import { COMPS, fixtureKey, FIXTURE, learnedCompetitions, matchState, namedCompetitions, OTHER_SPORT, SHOW, vetoed, WOMEN, YOUTH, type MatchState } from './match.js'
 import { applyListings, fetchListings, judgeSameMatches, placeListings, sameMatch, type Placed } from './tv-listings.js'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -515,47 +516,10 @@ const nameKey = (s: string): string =>
 // Vetoes keep out other sports and
 // women's/second-tier competitions that reuse the names (volleyball "Serie A",
 // "Frauen-Bundesliga", "LaLiga Hypermotion", "Brasileiro Serie A").
-// Display order: the weekly competitions by region preference (UK, ES, DE, IT), then
-// the secondary UEFA cups, then domestic cups. Groups that exist only while a round
-// is near (FA Cup, EFL Cup, Coppa, Pokal) trail the block, so their
-// coming and going never shifts the groups everyone uses.
-/** [logo]: ESPN's league logo (a.espncdn.com/i/leaguelogos/soccer/<logo>.png), its dark-ground set's; Coppa Italia's has none, and its usual one is a white patch. */
-/** [matchOnly]: a tournament that plays in windows; a channel joins only by a match of it (guide, or an event slot's current name), so its group exists only around its matches. */
-interface Competition { key: string; group: string; logo?: string; re: RegExp; not?: RegExp; matchOnly?: true }
-export const COMPS: Competition[] = [
-  { key: 'pl', group: '🏆 Premier League', logo: '500-dark/23', re: /premier league|\bEPL\b|\bsky sports? pl\b|hub premier|now premier sports|الدوري الإنجليزي الممتاز/i, not: /scottish|welsh|irish|premier league 2\b|\bpl2\b|premier league\s*[-–—]\s*(?![^|]*\s(?:v|vs\.?)\s)[^|\d]+(?:\||$)/i },
-  { key: 'ucl', group: '🏆 Champions League', logo: '500-dark/2', re: /champions league|liga de campeones|ligue des champions|دوري أبطال أوروبا|دوري الأبطال|\bUCL\b/i, not: /afc champions|caf champions|concacaf|asian champions|global champions|gulf club champions/i },
-  { key: 'laliga', group: '🏆 La Liga', logo: '500-dark/15', re: /\bla ?liga\b|الدوري الإسباني/i, not: /hypermotion|smartbank|segunda|liga portugal|liga mx|liga f\b/i },
-  { key: 'bundes', group: '🏆 Bundesliga', logo: '500-dark/10', re: /bundesliga|الدوري الألماني/i, not: /2\.\s*bundesliga|zweite|regionalliga|3\. liga|austria|österreich|admiral/i },
-  { key: 'seriea', group: '🏆 Serie A', logo: '500-dark/12', re: /\bserie a\b|الدوري الإيطالي/i, not: /brasileir|betano|serie a2|serie [bc]\b|girone|lega pro|primavera/i },
-  { key: 'ligue1', group: '🏆 Ligue 1', logo: '500-dark/9', re: /ligue ?1\b|الدوري الفرنسي/i },
-  { key: 'uel', group: '🏆 Europa League', logo: '500-dark/2310', re: /europa league|liga europa|ligue europa|الدوري الأوروبي|\bUEL\b/i },
-  { key: 'uecl', group: '🏆 Conference League', logo: '500-dark/20296', re: /conference league|دوري المؤتمر|\bUECL\b/i },
-  { key: 'champ', group: '🏆 Championship', logo: '500-dark/24', re: /^champ:|(?:efl|sky bet|english)\s+championship|championship ppv/i },
-  { key: 'cdr', group: '🏆 Copa del Rey', logo: '500-dark/80', re: /copa del rey|كأس ملك إسبانيا|كأس الملك الإسباني/i, not: /barcos|baloncesto/i },
-  { key: 'facup', group: '🏆 FA Cup', logo: '500-dark/40', re: /\bFA Cup\b|كأس الاتحاد الإنجليزي/i, not: /youth|trophy|vase|scottish|welsh|irish/i },
-  { key: 'eflcup', group: '🏆 EFL Cup', logo: '500-dark/41', re: /carabao|\bEFL Cup\b|\bleague cup\b|كأس الرابطة الإنجليزية|كأس كاراباو/i, not: /adib|\buae\b|scottish|welsh|irish|premier sports cup/i },
-  { key: 'coppa', group: '🏆 Coppa Italia', logo: '500/2192', re: /coppa italia|كأس إيطاليا/i, not: /serie c|primavera/i },
-  { key: 'pokal', group: '🏆 DFB-Pokal', logo: '500-dark/2061', re: /dfb[- ]?pokal|كأس ألمانيا/i },
-  { key: 'wc', group: '🏆 World Cup', logo: '500-dark/4', matchOnly: true, re: /fifa world cup|world cup qualif|\bWCQ\b|copa (?:mundial|del mundo) de la fifa|mundial de la fifa|(?:eliminatorias|clasificaci[oó]n) (?:al |para el |del )?mundial|eliminatorias sudamericanas|copa do mundo (?:da )?fifa|(?:eliminatórias|qualificação|apuramento) (?:para o |da copa do |do )?mundial|wm[- ]?quali|fu(?:ß|ss)ball[- ]wm|fifa[- ]wm\b|coupe du monde (?:de la )?fifa|(?:qualifications?|éliminatoires) (?:pour la |à la |de la )?coupe du monde|qualificazioni (?:ai )?mondiali|mondiali di calcio|coppa del mondo fifa|تصفيات كأس العالم|كأس العالم (?:لكرة القدم|فيفا|20\d\d)/i, not: /club|clubes|klub|للأندية|\bu-?\d{2}\b|sub-?\d{2}|futsal|beach|esport|fifae|للسيدات|للشباب|للناشئين/i },
-  { key: 'euro', group: '🏆 Euro', logo: '500-dark/74', matchOnly: true, re: /\buefa euro\b|\beuro 20\d\d\b|euro qualif|european qualifiers|european championship qualif|em[- ]?quali|fu(?:ß|ss)ball[- ]em\b|eurocopa|(?:clasificaci[oó]n|eliminatorias) (?:para la |de la )?euro\b|europei di calcio|qualificazioni (?:agli )?europei|championnat d'europe de football|(?:qualifications?|éliminatoires) (?:pour l'|à l'|de l')euro\b|(?:qualificação|apuramento) (?:para o )?euro\b|كأس أمم أوروبا|يورو 20\d\d|تصفيات (?:كأس )?أمم أوروبا|تصفيات يورو/i, not: /\bu-?\d{2}\b|sub-?\d{2}|futsal|beach|euro ?basket|eurovolley|euro ?hockey|floorball|euroleague|eurocup|darts/i },
-  { key: 'unl', group: '🏆 Nations League', logo: '500-dark/2395', matchOnly: true, re: /nations[- ]league|liga de naciones|liga das na[cç][õo]es|ligue des nations|liga narod[oó]w|liga n[aá]rod[uůo]v?|liga nacija|uluslar ligi|nemzetek lig|liga na[tţț]iunilor|лига наций|دوري الأمم الأوروبية/i, not: /concacaf|\bu-?\d{2}\b|sub-?\d{2}/i },
-  { key: 'afcon', group: '🏆 Africa Cup of Nations', logo: '500-dark/76', matchOnly: true, re: /africa cup of nations|\bAFCON\b|copa africana de naciones|coupe d'afrique des nations|كأس (?:ال)?أمم (?:ال)?[أا]فري[قي]ي?ا|كأس الأمم الأفريقية/i, not: /\bu-?\d{2}\b|wafcon/i },
-]
+// The competitions themselves (in display order), and what a title says about a match, are match reading's (lib/match.ts).
 const UEFA_ALL = ['ucl', 'uel', 'uecl']
-// Shared vetoes: other sports and women's competitions that reuse league names, and
-// non-match programming (a channel airing "Premier League Review" isn't showing it).
 // The longest a live match's listing runs, build-up and extra time included.
 const MATCH_MAX_MS = 3 * 3600_000
-const OTHER_SPORT = /basket|handball|\bEHF\b|pallamano|volley|superlega|hockey|rugby|darts|netball|cricket|snooker|golf|tennis|boxing|drone|horse|esport|virtual|vela\b/i
-const WOMEN = /women|femen|frauen|femminile|f[ée]minin|\bwsl\b|uwcl|سيدات|نساء/i
-const SHOW = /highlight|moments|bedste|h[øö]ydepunkt|h[øö]jdepunkt|h[öø]jdpunkt|oppsummering|sammendrag|hoogtepunten|summary|resumo|\b[ei]n 60\b|tonight|review|\bshow\b|magazin|stories|\bbest\b|top goals|top \d+|goals? of|legend|classic|rewind|preview|previa|pre-?match|vorbericht|anteprima|analys|resumen|resúmen|zusammenfassung|replay|re-live|wiederholung|special|especial|feature|weekly|daily|\bnews\b|press conference|conferenza|rueda de prensa|pressekonferenz|weigh|goal rush|greatest|documentar|\bfilm\b|pel[ií]cula|countdown|build-?up|warm-?up|inside|kompakt|\bpur\b|retro|netbusters|full impact|\bicons?\b|league 100\b|\bep\.? ?\d|episode|folge/i
-const vetoed = (text: string) => OTHER_SPORT.test(text) || WOMEN.test(text) || SHOW.test(text)
-// A programme that is a live match: a "live" tag or a fixture ("X v Y", "X - Y", "X vs Y", Arabic "X × Y").
-const LIVE = /\blive\b|ᴸᶦᵛᵉ|\ben directo\b|\ben vivo\b|\bdiretta\b|\ben direct\b|مباشر|прямая трансляция/i
-const FIXTURE = /\S\s+(?:v|vs\.?|x|×|-|–|—|@)\s+\S|\S×\S/i
-// "Next | Deportivo vs. Osasuna | … 20:00 (GMT)": an event channel announcing a match, not airing it.
-const ANNOUNCED = /^\s*next\b/i
 
 /** Competitions a channel carries by its own name + provider category. A bare
  *  "UEFA" package (UK| UEFA PPV) can't tell UCL from UEL/UECL — it joins all three.
@@ -570,51 +534,8 @@ export function staticCompetitions(name: string, category: string, slot = false)
   return keys.length || !/\bUEFA\b/i.test(category) ? keys : UEFA_ALL
 }
 
-// A season tag from before last season ("EFL Cup 07/08", "Goal Rush 2017/18") marks a retro replay.
-const seasonYear = (title: string): number | null => {
-  const m = title.match(/\b(\d{4}|\d{2})\/\d{2,4}\b/)
-  return m ? (m[1].length === 4 ? Number(m[1]) : 2000 + Number(m[1])) : null
-}
-
-/** Whether a programme title could be a current live match: live-tagged or a fixture, no veto,
- *  no announcement of a later one, no retro season. Only these need their competition decided. */
-export function couldBeLiveMatch(title: string, now = new Date()): boolean {
-  if (vetoed(title) || ANNOUNCED.test(title) || !(LIVE.test(title) || FIXTURE.test(title))) return false
-  const season = seasonYear(title)
-  return season === null || season >= now.getFullYear() - 1
-}
-
-/** Competitions a programme title proves a channel carries — live matches only. */
-export function learnedCompetitions(title: string, now = new Date()): string[] {
-  if (!couldBeLiveMatch(title, now)) return []
-  return COMPS.filter((c) => c.re.test(title) && !c.not?.test(title)).map((c) => c.key)
-}
-
 // Re-runs. A match airs again and again (beIN repeats a fixture four times a day, club TV every few
 // hours) under the very title of the live airing, so the title can't tell them apart; the guide can.
-// A title's fixture is its two teams: the team word just before and just after its "v" (else its last
-// " - ", since templates like "Liga włoska - mecz: X - Y" put the teams last). Club words (Real, City,
-// United…) and competition words are skipped, so "Real Madrid v Real Betis" is madrid|betis.
-// After a match: words that only follow a played match.
-const AFTER = /highlight|hoogtepunten|summary|resumen|resúmen|zusammenfassung|\breview\b|rewind|replay|re-live|wiederholung|shortcut|\bsintesi\b|\bresume\b|résumé|ملخص/i
-const VERSUS = /\s(?:v|vs\.?|x|×|@)\s/i
-const DASH = /\s[-–—]\s/g
-const NOT_TEAM = new Set(('fc cf ac as sc sv ssc afc cd ud sd rc rcd vfb vfl tsg rb bc club de del la el le the of and real city united ' +
-  'athletic atletico sporting borussia inter olympique stade calcio football fussball soccer futbol ' +
-  'premier league liga laliga bundesliga serie ligue cup copa coppa pokal champions europa conference uefa efl fa ' +
-  'live match matchday jornada spieltag giornata journee highlights full english tv hd uhd ea sports').split(' '))
-export const teamWords = (s: string): string[] =>
-  s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().split(/[^\p{L}]+/u).filter((w) => w.length > 2 && !NOT_TEAM.has(w))
-
-/** The fixture a title names, as its two teams in a fixed order ("arsenal|liverpool"), or null. */
-function fixtureOf(title: string): string | null {
-  const v = title.match(VERSUS)
-  const at = v ? v.index! : [...title.matchAll(DASH)].at(-1)?.index
-  if (at === undefined) return null
-  const left = teamWords(title.slice(0, at)).at(-1)
-  const right = teamWords(title.slice(at + 1).replace(/^\S+/, '')).at(0)
-  return left && right ? [left, right].sort().join('|') : null
-}
 
 export interface Airing { tvgId: string; title: string; start: number; stop: number }
 
@@ -622,34 +543,32 @@ export interface Airing { tvgId: string; title: string; start: number; stop: num
 const FULL_MATCH_SEC = 90 * 60
 // Re-runs follow within a day or two, while the same clubs can meet again days later in another competition.
 const LOOKBACK_SEC = 48 * 3600
-// The competitions a title names; two titles naming different ones are different matches (cup tie, then league game).
-// Youth sides play the same fixture the same day ("UEFA Youth League: AEK - Real Madrid" in the morning).
-export const YOUTH = /youth league|\bU-?(?:17|19|21|23)\b|primavera|juvenil/i
-const compsOf = (title: string) => (YOUTH.test(title) ? ['youth'] : COMPS.filter((c) => c.re.test(title) && !c.not?.test(title)).map((c) => c.key))
+// The competitions a title names; two titles naming different ones are different matches (cup tie, then league game), and a youth game is another match.
+const compsOf = (title: string) => (YOUTH.test(title) ? ['youth'] : namedCompetitions(title))
 const sameComp = (a: string[], b: string[]) => !a.length || !b.length || a.some((k) => b.includes(k))
 
 /**
- * Which of [airings] (indexes) are re-runs of a match: each airing [couldBeLiveMatch] whose fixture
+ * Which of [airings] (indexes) are re-runs of a match: each airing [couldBeLiveMatch] whose fixture ([fixtureKey])
  * already aired — it starts after the fixture's first airing ended, or after a highlights show of it
  * began. Airings of a fixture that overlap its first one (the same match live on several channels)
  * stay live, and so does anything tagged live. Back-to-back blocks of one title on one channel (event
- * channels cut a match into hours) are one airing; announcements of a match ([ANNOUNCED]) aren't one.
+ * channels cut a match into hours) are one airing; announcements of a match aren't one.
  * Unsure means live: a re-run left in costs a row, a live match marked a re-run would hide it.
  */
 export function replayAirings(airings: Airing[], now = new Date()): Set<number> {
-  type Run = { members: number[]; title: string; start: number; stop: number; post: boolean; comps: string[] }
+  type Run = { members: number[]; start: number; stop: number; state: MatchState; comps: string[] }
   const byShow = new Map<string, number[]>()
   airings.forEach((a, i) => {
-    if (!FIXTURE.test(a.title) || ANNOUNCED.test(a.title)) return
+    if (!FIXTURE.test(a.title)) return
     const key = `${a.tvgId}\n${a.title}`
     ;(byShow.get(key) ?? byShow.set(key, []).get(key)!).push(i)
   })
   const byFixture = new Map<string, Run[]>()
   for (const members of byShow.values()) {
     const { title } = airings[members[0]]
-    const fixture = fixtureOf(title)
-    const post = !couldBeLiveMatch(title, now)
-    if (!fixture || (post && !AFTER.test(title))) continue
+    const fixture = fixtureKey(title)
+    const state = matchState(title, now)
+    if (!fixture || state === 'announced' || state === 'none') continue
     const runs = byFixture.get(fixture) ?? byFixture.set(fixture, []).get(fixture)!
     const comps = compsOf(title)
     let run: Run | null = null
@@ -658,18 +577,18 @@ export function replayAirings(airings: Airing[], now = new Date()): Set<number> 
       if (run && a.start <= run.stop) {
         run.members.push(i)
         run.stop = Math.max(run.stop, a.stop)
-      } else runs.push((run = { members: [i], title, start: a.start, stop: a.stop, post, comps }))
+      } else runs.push((run = { members: [i], start: a.start, stop: a.stop, state, comps }))
     }
   }
   const replays = new Set<number>()
   for (const runs of byFixture.values()) {
     for (const m of runs) {
-      if (m.post || LIVE.test(m.title)) continue
+      if (m.state !== 'match') continue
       let first = m
       let highlightsFrom = Infinity
       for (const p of runs) {
         if (p === m || p.start < m.start - LOOKBACK_SEC || !sameComp(m.comps, p.comps)) continue
-        if (p.post) highlightsFrom = Math.min(highlightsFrom, p.start)
+        if (p.state === 'after') highlightsFrom = Math.min(highlightsFrom, p.start)
         else if (p.start < first.start && p.stop - p.start >= FULL_MATCH_SEC) first = p
       }
       if (m.start >= first.stop || m.start > highlightsFrom) for (const i of m.members) replays.add(i)

@@ -1,9 +1,10 @@
 // Builders for the Fire TV app's own feeds (/api/app/*). They read the same curated
 // channels and guide as the TiviMate feeds, so both apps always show the same thing.
 import { Database } from 'bun:sqlite'
-import { chanKey, channelPicture, COMPS, isAbroad, couldBeLiveMatch, curatedGuide, learnedCompetitions, replayAirings, teamWords, saneFps, unxml, type Channel, type Picture } from './curation.js'
+import { chanKey, channelPicture, isAbroad, curatedGuide, replayAirings, saneFps, unxml, type Channel, type Picture } from './curation.js'
+import { COMPS, couldBeLiveMatch, learnedCompetitions, sharedWords, sideWords } from './match.js'
 import { VPN_HOST, type BackupConfig, type XtreamConfig } from './provider.js'
-import { fixtureTeams, type TitleMatch } from './crests.js'
+import type { TitleMatch } from './crests.js'
 import { fixtureCrests, fixturesVersion, fixtureVerdict, judgeFixtures, keptFixtures, slotFixture, type Fixtures } from './fixtures.js'
 import { medianMbps, qualityOf } from './quality.js'
 import { flakyRank } from './flaky.js'
@@ -164,8 +165,6 @@ export function guideDescr(title: string, raw: string): string {
  * [values] (team key → squad value, € millions) is the team_values table; an app before it never reads it. [marks] add each club's form and points
  * gap in its league to its row, which the app shows as badges; an app before them reads only the first two columns.
  */
-// Broadcasters' superscript tags ("ᴸᶦᵛᵉ") are letters too, never a team.
-const SUPERSCRIPT = /[ᴬ-ᶿ⁰-₟]+/g
 const compGroup = new Map(COMPS.map((c) => [c.key, c.group]))
 
 /**
@@ -193,19 +192,16 @@ export function guideCompetitions(channels: Channel[], xmltv: string, now = Date
   // A match titled without its competition ("AEK Atene - Real Madrid") takes the one other channels
   // name for it: of the tagged airings starting within 90 min, those sharing the most team words, at
   // least two ("aek", "madrid"; a LaLiga re-run's lone "madrid" is not enough), if they agree. Words
-  // compare by their first 6 letters, so another language's spelling counts (beIN France's "Barcelonne").
-  // Only the fixture's own teams count where the title names them, never the words round them: every Polish
-  // title says "Piłka nożna … mecz:" (football … match), so a Nations League game took a Bundesliga one's.
-  const words = rows.map((r) => {
-    const title = r.title.replace(SUPERSCRIPT, '')
-    return [...new Set(teamWords(fixtureTeams(title)?.join(' ') ?? title).map((w) => w.slice(0, 6)))]
-  })
-  const taggedByWord = new Map<string, number[]>()
-  comps.forEach((c, j) => c && words[j].forEach((w) => (taggedByWord.get(w) ?? taggedByWord.set(w, []).get(w)!).push(j)))
+  // compare in any spelling (sameWord: beIN France's "Barcelonne"), and only the fixture's own teams count
+  // where the title names them (sideWords).
+  const words = rows.map((r) => sideWords(r.title))
+  // Tagged airings by each word's first three letters, the most any two spellings of a word share.
+  const taggedByStem = new Map<string, Set<number>>()
+  comps.forEach((c, j) => c && words[j].forEach((w) => { const s = w.slice(0, 3); (taggedByStem.get(s) ?? taggedByStem.set(s, new Set()).get(s)!).add(j) }))
   rows.forEach((r, i) => {
     if (comps[i] || r.synthetic || replays.has(i) || !(r.stop > cutoff) || !couldBeLiveMatch(r.title)) return
     const shared = new Map<number, number>()
-    for (const w of words[i]) for (const j of taggedByWord.get(w) ?? []) if (Math.abs(rows[j].start - r.start) <= 5400) shared.set(j, (shared.get(j) ?? 0) + 1)
+    for (const w of words[i]) for (const j of taggedByStem.get(w.slice(0, 3)) ?? []) if (!shared.has(j) && Math.abs(rows[j].start - r.start) <= 5400) shared.set(j, sharedWords(words[i], words[j]))
     const most = Math.max(0, ...shared.values())
     const found = new Set([...shared].filter(([, n]) => n === most).map(([j]) => comps[j]))
     if (most >= 2 && found.size === 1) comps[i] = [...found][0]

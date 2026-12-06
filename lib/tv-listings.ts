@@ -6,7 +6,8 @@
 // country's site gives a channel is put in that channel's guide, and a match the guide gives a channel
 // the site knows, but not for that match, is taken out.
 import { fileURLToPath } from 'node:url'
-import { chanKey, couldBeLiveMatch, teamWords, unxml, type Channel } from './curation.js'
+import { chanKey, unxml, type Channel } from './curation.js'
+import { couldBeLiveMatch, FIXTURE, namesSides, teamWords, VERSUS } from './match.js'
 import { jsonFile } from './fs.js'
 import { askJev } from './jev.js'
 
@@ -118,21 +119,12 @@ export function placeListings(channels: Channel[], listings: { home: string | st
   })
 }
 
-// One team's word in another spelling: "atl" for "atletico", "barcelonne" for "barcelona".
-const sameWord = (a: string, b: string) => a.startsWith(b) || b.startsWith(a) || (a.length >= 6 && b.length >= 6 && a.slice(0, 6) === b.slice(0, 6))
-const named = (title: string, sides: [string[], string[]]) => {
-  const w = teamWords(title)
-  return sides.map((side) => side.some((s) => w.some((t) => sameWord(s, t))))
-}
-const names = (title: string, sides: [string[], string[]]) => named(title, sides).every(Boolean)
+const names = (title: string, sides: [string[], string[]]) => namesSides(title, sides).every(Boolean)
 // A fixture ("X v Y", "X - Y", "X × Y") whose teams the words can't settle against [sides]: it names one side
 // (the other spelled another way), or it is in another script, where no word can match.
-const FIXTURE = /\S\s+(?:v|vs\.?|x|×|-|–|—|@)\s+\S|\S×\S/i
-// A fixture for sure: "Futebol - Liga Francesa" is a dash, not two sides.
-const VERSUS = /\S\s+(?:v|vs\.?|×|@)\s+\S|\S×\S/i
 const OTHER_SCRIPT = /[\p{Script=Arabic}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Hebrew}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
 const unsettled = (title: string, sides: [string[], string[]]) =>
-  couldBeLiveMatch(title) && FIXTURE.test(title) && (OTHER_SCRIPT.test(title) || named(title, sides).some(Boolean))
+  couldBeLiveMatch(title) && FIXTURE.test(title) && (OTHER_SCRIPT.test(title) || namesSides(title, sides).some(Boolean))
 
 /** Whether a guide programme and a listed match airing at the same time are one match: true or false when known, else undefined. */
 export type SameMatch = (programme: string, listed: string) => boolean | undefined

@@ -5,8 +5,8 @@
 // programmes go by the guide's own rules as before.
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { espnKey, espnTeamKey, espnTeamLeagues, fixtureTeams, type EspnTeam, type TitleMatch } from './crests.js'
-import { COMPS, YOUTH } from './curation.js'
+import { espnKey, espnTeamKey, espnTeamLeagues, type EspnTeam, type TitleMatch } from './crests.js'
+import { fixtureTeams, namedCompetitions, YOUTH } from './match.js'
 import { askJev, type JevQuestion } from './jev.js'
 import { writeAtomic, jsonFile } from './fs.js'
 import { getJson } from './http.js'
@@ -209,7 +209,7 @@ export function slotFixture(
   const near = fx.near(now - 2 * DAY_S, now + 2 * DAY_S)
   const nearest = (found: Fixture[]) => found.sort((a, b) => Math.abs(a.kickoff - now) - Math.abs(b.kickoff - now))[0]
   const onlyOurs = (team: string) => !!teamLeagues(team)?.every((l) => l in LEAGUE_COMP)
-  const comp = COMPS.find((c) => c.re.test(name) && !c.not?.test(name))?.key
+  const comp = namedCompetitions(name)[0]
   for (const part of name.split('|')) {
     const fixture = part.trim().replace(/^\d+\s*-\s*/, '').replace(/\s+\d{1,2}[:.]\d{2}\s*(?:[ap]m)?$/i, '')
     const teams = fixtureTeams(fixture)

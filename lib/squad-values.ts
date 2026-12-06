@@ -3,7 +3,8 @@
 // script ([matchWorth]). The app ranks Live now by them. Form and points gaps move every matchday: kept on disk and read again every 15 minutes, as often as the guide is built (SquadStat edge-caches it, so a read is cheap); a failed read keeps the last.
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { crestKey, espnTeamKey } from './crests.js'
+import { espnTeamKey } from './crests.js'
+import { teamNameKey } from './match.js'
 import { writeAtomic } from './fs.js'
 import { getJson } from './http.js'
 
@@ -28,7 +29,7 @@ let loading: Promise<void> | null = null
  * and numbers dropped ("Olympique Lyon" → lyon, "Real Betis Balompié" → real betis, "RCD Espanyol Barcelona" → espanyol).
  */
 export function looseKey(name: string): string | null {
-  const words = crestKey(name).split(' ').filter((w) => w && !/^\d+$/.test(w))
+  const words = teamNameKey(name).split(' ').filter((w) => w && !/^\d+$/.test(w))
   for (let n = words.length; n > 0; n--) for (let i = 0; i + n <= words.length; i++) {
     const key = espnTeamKey(words.slice(i, i + n).join(' '))
     if (key) return key
@@ -86,7 +87,7 @@ function keys(): Map<string, string> {
     if (key) claim(name, key)
     else loose.push(name)
   }
-  for (const name of loose) claim(name, (name in kept!.clubs ? looseKey(name) : null) ?? crestKey(name))
+  for (const name of loose) claim(name, (name in kept!.clubs ? looseKey(name) : null) ?? teamNameKey(name))
   return out
 }
 

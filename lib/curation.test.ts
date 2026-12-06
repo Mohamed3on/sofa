@@ -8,10 +8,8 @@ import {
   buildEventEpg,
   oneSchedule,
   chanKey,
-  couldBeLiveMatch,
   fetchMyepgGuide,
   isHomeProvider,
-  learnedCompetitions,
   replayAirings,
   qualityScore,
   saneFps,
@@ -228,37 +226,6 @@ describe('competition groups', () => {
     expect(staticCompetitions('UEFA | 03 - Beşiktaş vs Marseille 8:00 pm', 'UK| UEFA PPV')).toEqual(['ucl', 'uel', 'uecl'])
     // other countries' Premier Leagues
     expect(staticCompetitions('Next | St. Louis FC vs. PTL Bazar Brothers FC | Premier League - Seychelles | 2026-11-05 | 14:30 (GMT) | DE: DAZN PPV 5', 'DAZN PPV')).toEqual([])
-  })
-
-  test('EPG titles count only when they are live matches', () => {
-    expect(learnedCompetitions('Live Serie A: Juventus v Atalanta')).toEqual(['seriea'])
-    expect(learnedCompetitions('Nottingham Forest vs  Coventry City - English Premier League 2026/2027')).toEqual(['pl'])
-    expect(learnedCompetitions('Bundesliga - Bayer 04 Leverkusen - RB Leipzig ᴸᶦᵛᵉ')).toEqual(['bundes'])
-    expect(learnedCompetitions('UEFA Europa League: Juventus - NEC')).toEqual(['uel'])
-    expect(learnedCompetitions('Serie A Preview Show Magazine:Round 5')).toEqual([])
-    expect(learnedCompetitions('Premier League Review')).toEqual([])
-    expect(learnedCompetitions('Brasileiro Serie A: Santos v Cruzeiro')).toEqual([])
-    expect(learnedCompetitions('Frauen-Bundesliga - FC Bayern München - 1. FC Köln')).toEqual([])
-    expect(learnedCompetitions('Es folgt: Live 2. Bundesliga')).toEqual([])
-    expect(learnedCompetitions('Bundesliga Highlights - 4. Spieltag')).toEqual([])
-    expect(learnedCompetitions('EPL Netbusters - 2026/2027 EP 4')).toEqual([])
-    expect(learnedCompetitions('Serie A - Full Impact')).toEqual([])
-    // retro replays carry an old season tag
-    expect(learnedCompetitions('EFL Cup 07/08: Chelsea v Spurs', new Date('2026-09-20'))).toEqual([])
-    expect(learnedCompetitions('Goal Rush: Champions League 2017/18', new Date('2026-09-20'))).toEqual([])
-    expect(learnedCompetitions('Manchester City vs Norwich - Carabao Cup 2026 / 2027 - Round 3', new Date('2026-09-20'))).toEqual(['eflcup'])
-    // Arabic guides write fixtures as "X × Y"
-    expect(learnedCompetitions('الدوري الإيطالي:روما × إنتر ميلان')).toEqual(['seriea'])
-  })
-
-  test('only match-like titles go to Jev', () => {
-    expect(couldBeLiveMatch('Udinese - Cagliari')).toBe(true)
-    expect(couldBeLiveMatch('BL: FC Bayern München - VfB Stuttgart, 1. Spieltag')).toBe(true)
-    expect(couldBeLiveMatch('Premier League Review')).toBe(false)
-    expect(couldBeLiveMatch('Premier League Icons - Yaya Toure')).toBe(false)
-    // an event channel announcing a later match isn't airing it
-    expect(couldBeLiveMatch('Next | Sunderland vs. Dinamo Zagreb | all | 05-11-2026 | 20:45 (GMT) | DE: SOCCER PPV 68')).toBe(false)
-    expect(couldBeLiveMatch('EFL Cup 07/08: Chelsea v Spurs', new Date('2026-09-20'))).toBe(false)
   })
 
   test('re-runs: a fixture airing after its first full airing or its highlights; live airings never', () => {
