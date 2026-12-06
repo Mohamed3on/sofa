@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { writeAtomic } from './fs.js'
 import { getJson } from './http.js'
-import { ESPN_LEAGUES, teamNameKey } from './match.js'
+import { ESPN_LEAGUES, LEAGUE_COMP, teamNameKey } from './match.js'
 
 const ESPN_MS = 7 * 864e5
 const espnFile = () => process.env.CRESTS_ESPN_FILE ?? fileURLToPath(new URL('../.cache/crests-espn.json', import.meta.url))
@@ -232,6 +232,8 @@ export interface Football {
   values: Record<string, number>
   /** Clubs' [TeamMark]s by team key. */
   marks: Record<string, TeamMark>
+  /** The real fixtures near a time ([Fixtures]). */
+  fixtures: Fixtures
   /**
    * A match's worth, € millions, which ranks Live now: both squads' value, raised for sides off their squad's script by
    * [GAP_BOOST] a point of both gaps together (▲9 v ▼12 is 21 points, +42%) and by each side's form on /form (good form
@@ -242,7 +244,7 @@ export interface Football {
 }
 
 /** The football data from ESPN's [teams] and the [squads]' values. */
-export function footballOf(teams: Record<string, EspnEntry>, squads: Squads): Football {
+export function footballOf(teams: Record<string, EspnEntry>, squads: Squads): Omit<Football, 'fixtures'> {
   const teamKey = (name: string) => espnTeam(name, teams)?.[2] ?? null
   const values: Record<string, number> = {}
   const marks: Record<string, TeamMark> = {}
@@ -258,15 +260,233 @@ export function footballOf(teams: Record<string, EspnEntry>, squads: Squads): Fo
   return { teamKey, teamLeagues: (name) => espnTeam(name, teams)?.[3] ?? null, values, marks, worth }
 }
 
-/** The football data from two sources, once both answer; built again only when one has changed. */
-export function createFootball(teams: () => Promise<Record<string, EspnEntry>>, squads: () => Promise<Squads>): () => Promise<Football> {
-  let last: { t: Record<string, EspnEntry>; s: Squads; fb: Football } | null = null
+const NO_FIXTURES: Fixtures = { near: () => [], covered: () => false }
+
+/** The football data from its sources, once they answer; the keys and values are built again only when a source has changed. */
+export function createFootball(
+  teams: () => Promise<Record<string, EspnEntry>>, squads: () => Promise<Squads>, fixtures: () => Promise<Fixtures> = async () => NO_FIXTURES,
+): () => Promise<Football> {
+  let last: { t: Record<string, EspnEntry>; s: Squads; fb: Omit<Football, 'fixtures'> } | null = null
   return async () => {
-    const [t, s] = await Promise.all([teams(), squads()])
+    const [t, s, fx] = await Promise.all([teams(), squads(), fixtures()])
     if (last?.t !== t || last.s !== s) last = { t, s, fb: footballOf(t, s) }
-    return last.fb
+    return { ...last.fb, fixtures: fx }
   }
 }
 
-/** The football data from ESPN's lists and SquadStat, waiting for them on a first start. */
-export const football = createFootball(espnLists, squadValues)
+/** The football data from ESPN and SquadStat, waiting for them on a first start. */
+export const football = createFootball(espnLists, squadValues, () => readyFixtures())
+
+// --- Scoreboards: fixtures and live state ---------------------------------------------------------------------------
+// ESPN's keyless scoreboards, by league and ESPN's (US) day, are read once for both: the real fixtures (the ground truth
+// Live now and the 🏆 groups go by) for the competitions COMPS has, yesterday to tomorrow (UTC), read again hourly and
+// kept on disk; and today's scores (today in the US and in UTC), asked only while the app asks (it polls on live TV), at most every 30 s while a
+// match is on or due, else every 10 minutes, kept in memory. A poll's read of today refreshes today's fixtures too, and
+// an hourly refresh takes today's from the last poll. A competition-day ESPN couldn't be read for counts as uncovered.
+
+export interface Side { key: string; crest: string | null; name: string }
+export interface Fixture { id: string; comp: string; kickoff: number; home: Side; away: Side }
+/** A match's state for the app: home and away score, ESPN's state (pre, in, post) and the clock it shows. */
+export interface MatchState { hs: number; as: number; state: 'pre' | 'in' | 'post'; clock: string }
+
+export interface EspnEvent {
+  id: string
+  date: string
+  status: { displayClock?: string; type: { state: string; name?: string; completed?: boolean; shortDetail?: string } }
+  competitions: { competitors: { homeAway: string; score?: string; team: EspnTeam & { logo?: string } }[] }[]
+}
+
+const DAY_S = 86_400
+const FIXTURES_MS = 3600_000
+const LIVE_MS = 30_000
+const IDLE_MS = 600_000
+const DROPPED = new Set(['STATUS_POSTPONED', 'STATUS_CANCELED', 'STATUS_CANCELLED'])
+const fixturesFile = () => process.env.FIXTURES_FILE ?? fileURLToPath(new URL('../.cache/fixtures.json', import.meta.url))
+const ymd = (s: number) => new Date(s * 1000).toISOString().slice(0, 10).replace(/-/g, '')
+/** ESPN's (US) day now. */
+const espnDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' })
+
+/** Each scoreboard as last read, by "league|YYYYMMDD", and the reads under way. */
+const boards = new Map<string, { at: number; events: EspnEvent[] }>()
+const reading = new Map<string, Promise<EspnEvent[] | null>>()
+
+/** [league]'s scoreboard for [day], read again when older than [maxAgeMs]; null when ESPN couldn't be read. */
+function scoreboard(league: string, day: string, maxAgeMs: number, http: { timeoutMs: number; retries: number }, from: string): Promise<EspnEvent[] | null> {
+  const key = `${league}|${day}`
+  const b = boards.get(key)
+  if (b && Date.now() - b.at < maxAgeMs) return Promise.resolve(b.events)
+  let job = reading.get(key)
+  if (!job) {
+    job = getJson<{ events?: EspnEvent[] }>(`https://site.api.espn.com/apis/site/v2/sports/soccer/${league}/scoreboard?dates=${day}`, http)
+      .then((res) => {
+        const events = res.events ?? []
+        boards.set(key, { at: Date.now(), events })
+        keepFixtures(league, day, events)
+        return events
+      })
+      .catch((e) => (console.warn(`${from}: ESPN ${league} ${day}: ${e instanceof Error ? e.message : e}`), null))
+      .finally(() => reading.delete(key))
+    reading.set(key, job)
+  }
+  return job
+}
+
+/** Each "league|YYYYMMDD" ESPN answered for: its fixtures and when. */
+type KeptFixtures = Record<string, { at: number; fixtures: Fixture[] }>
+let fixtures: KeptFixtures | null = null
+let fixturesLoading: Promise<void> | null = null
+let lastRun = 0
+let fixturesChanged = 0
+/** Whether the fixtures have been read whole: kept on disk, or a refresh has run (a poll's today alone is not enough). */
+let whole = false
+
+function keptFixtureDays(): KeptFixtures {
+  if (!fixtures) {
+    try { fixtures = JSON.parse(readFileSync(fixturesFile(), 'utf8')) as KeptFixtures } catch { fixtures = {} }
+    whole = Object.keys(fixtures!).length > 0
+  }
+  return fixtures!
+}
+
+/** Bumped whenever the kept fixtures change, so work cached per guide is redone. */
+export const fixturesVersion = () => fixturesChanged
+
+const side = (t: EspnTeam & { logo?: string }): Side => ({
+  key: espnKey(t),
+  crest: t.logo ? `https://a.espncdn.com/combiner/i?img=${new URL(t.logo).pathname}&w=64&h=64` : null,
+  name: t.shortDisplayName || t.displayName || '',
+})
+
+/** A scoreboard's fixtures for [comp]: postponed and called-off ones left out. */
+export function fixturesOf(events: EspnEvent[], comp: string): Fixture[] {
+  return events.flatMap((e) => {
+    const teams = e.competitions?.[0]?.competitors ?? []
+    const home = teams.find((t) => t.homeAway === 'home')
+    const away = teams.find((t) => t.homeAway === 'away')
+    if (!home || !away || DROPPED.has(e.status?.type?.name ?? '')) return []
+    return [{ id: e.id, comp, kickoff: Date.parse(e.date) / 1000, home: side(home.team), away: side(away.team) }]
+  })
+}
+
+/** A read of [league]'s scoreboard for [day]: its fixtures, when it is a competition of ours. */
+function keepFixtures(league: string, day: string, events: EspnEvent[]) {
+  const comp = LEAGUE_COMP[league]
+  if (!comp) return
+  const k = keptFixtureDays()
+  const key = `${league}|${day}`
+  const found = fixturesOf(events, comp)
+  const changed = JSON.stringify(k[key]?.fixtures) !== JSON.stringify(found)
+  k[key] = { at: Date.now(), fixtures: found }
+  if (changed) {
+    fixturesChanged++
+    unsaved = true
+  }
+}
+
+let unsaved = false
+/** Writes the kept fixtures, after a refresh (their read times too), or a poll that changed them. */
+async function saveFixtures(always = false) {
+  if (!unsaved && !always) return
+  unsaved = false
+  await writeAtomic(fixturesFile(), keptFixtureDays())
+}
+
+async function refreshFixtures() {
+  const k = keptFixtureDays()
+  const today = Math.floor(Date.now() / 1000 / DAY_S) * DAY_S
+  const days = [today - DAY_S, today, today + DAY_S].map(ymd)
+  const jobs = Object.keys(LEAGUE_COMP).flatMap((league) => days.map((d) => ({ league, d })))
+  for (let i = 0; i < jobs.length; i += 6) {
+    await Promise.all(jobs.slice(i, i + 6).map(({ league, d }) => scoreboard(league, d, FIXTURES_MS, { timeoutMs: 10_000, retries: 1 }, 'fixtures')))
+  }
+  // Days gone from the window are dropped.
+  for (const key of Object.keys(k)) if (!days.includes(key.split('|')[1])) { delete k[key]; fixturesChanged++ }
+  for (const key of boards.keys()) if (!days.includes(key.split('|')[1])) boards.delete(key)
+  whole = true
+  await saveFixtures(true)
+}
+
+/** The fixtures as kept, and which competition-days ESPN answered for within the last day. */
+export interface Fixtures {
+  /** Fixtures of [comp] (any when undefined) kicking off from [from] to [to], seconds. */
+  near(from: number, to: number, comp?: string): Fixture[]
+  /** Whether every league of [comp] (every league, when undefined) was read for the time [t] falls in. */
+  covered(t: number, comp?: string): boolean
+}
+
+/** The fixtures as kept; starts a refresh when they are an hour old, never waiting for it. */
+export function keptFixtures(k: KeptFixtures = keptFixtureDays()): Fixtures {
+  if (Date.now() - lastRun >= FIXTURES_MS && !fixturesLoading && process.env.NODE_ENV !== 'test') {
+    lastRun = Date.now()
+    fixturesLoading = refreshFixtures().finally(() => (fixturesLoading = null))
+  }
+  const all = Object.values(k).flatMap((v) => v.fixtures)
+  const fresh = new Set(Object.entries(k).filter(([, v]) => Date.now() - v.at < DAY_S * 1000).map(([key]) => key))
+  // ESPN files a match under its US date, so an instant's UTC day and the day before must both have been read.
+  const read = (league: string, t: number) => [t, t - DAY_S].every((s) => fresh.has(`${league}|${ymd(s)}`))
+  return {
+    near: (from, to, comp) => all.filter((f) => f.kickoff >= from && f.kickoff <= to && (!comp || f.comp === comp)),
+    covered: (t, comp) => Object.entries(LEAGUE_COMP).every(([league, c]) => (comp && c !== comp) || read(league, t)),
+  }
+}
+
+/** The fixtures, waiting for ESPN on a first start (nothing kept yet), a few seconds, so that guide build already has them. */
+async function readyFixtures(): Promise<Fixtures> {
+  keptFixtures() // starts a refresh when due
+  if (!whole) await fixturesLoading
+  return keptFixtures()
+}
+
+/** Matches further from now than these are some other day's, which a cup's scoreboard can show. */
+const BEFORE_MS = 8 * 3600_000
+const AHEAD_MS = 16 * 3600_000
+const kickoff = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit', hour12: false })
+
+/** An ESPN event as ["homeKey|awayKey", state]; null for one postponed, called off, or not today's. */
+export function matchState(e: EspnEvent, now = Date.now()): [string, MatchState] | null {
+  const teams = e.competitions?.[0]?.competitors ?? []
+  const home = teams.find((t) => t.homeAway === 'home')
+  const away = teams.find((t) => t.homeAway === 'away')
+  const at = Date.parse(e.date)
+  if (!home || !away || !(at > now - BEFORE_MS && at < now + AHEAD_MS)) return null
+  const { type } = e.status
+  const clock = type.state === 'pre' ? kickoff.format(at)
+    : type.state === 'in' ? (type.name === 'STATUS_HALFTIME' ? 'HT' : e.status.displayClock || '')
+      : type.state === 'post' && type.completed ? (type.shortDetail || 'FT') : ''
+  if (!clock) return null
+  return [`${espnKey(home.team)}|${espnKey(away.team)}`, { hs: Number(home.score) || 0, as: Number(away.score) || 0, state: type.state as MatchState['state'], clock }]
+}
+
+let live: { at: number; matches: Record<string, MatchState>; live: boolean } = { at: 0, matches: {}, live: false }
+let liveLoading: Promise<void> | null = null
+
+async function readLive() {
+  const events: EspnEvent[] = []
+  let ok = 0
+  // Today in the US and in UTC (they differ for the first hours of a UTC day, when Europe's and Asia's matches are already today's).
+  const days = [...new Set([espnDay.format(new Date()).replaceAll('-', ''), ymd(Date.now() / 1000)])]
+  const maxAge = live.live ? LIVE_MS : IDLE_MS
+  for (const league of ESPN_LEAGUES) {
+    for (const day of days) {
+      const read = await scoreboard(league, day, maxAge, { timeoutMs: 8000, retries: 0 }, 'matches')
+      if (read) { events.push(...read); ok++ }
+    }
+  }
+  const now = Date.now()
+  const matches: Record<string, MatchState> = {}
+  for (const e of events) {
+    const m = matchState(e, now)
+    if (m) matches[m[0]] = m[1]
+  }
+  // On while one is in play or past its kick-off; a run that reached no league keeps the last answer.
+  const on = events.some((e) => e.status.type.state === 'in' || (e.status.type.state === 'pre' && Date.parse(e.date) <= now))
+  live = ok ? { at: now, matches, live: on } : { ...live, at: now }
+  await saveFixtures()
+}
+
+/** Today's matches by "homeKey|awayKey"; waits for the first scoreboards, then answers at once while newer ones load. */
+export async function liveMatches(): Promise<Record<string, MatchState>> {
+  if (Date.now() - live.at > (live.live ? LIVE_MS : IDLE_MS) && !liveLoading) liveLoading = readLive().finally(() => (liveLoading = null))
+  if (live.at === 0 && liveLoading) await liveLoading
+  return live.matches
+}

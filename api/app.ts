@@ -30,9 +30,7 @@ import { buildAppFeed, buildAppGuide } from '../lib/app-feed.js'
 import { arabp2pSeasonDubs } from '../lib/arabp2p.js'
 import { withEpisodeScores } from '../lib/episode-scores.js'
 import { titleMatch } from '../lib/crests.js'
-import { football } from '../lib/football.js'
-import { fixturesReady, judgeFixtures, keptFixtures } from '../lib/fixtures.js'
-import { liveMatches } from '../lib/live-matches.js'
+import { football, liveMatches } from '../lib/football.js'
 import { iptvCopies, markInfringing, titleCopies } from '../lib/copies.js'
 import { curatedGuide, saneFps } from '../lib/curation.js'
 import { configFromEnv } from '../lib/provider.js'
@@ -55,14 +53,13 @@ export async function channels() {
   const cfg = configFromEnv()
   const sources = providerSources(cfg, { vod: false })
   const [{ channels }, fb] = await Promise.all([lineup(sources), football()])
-  const feed = buildAppFeed(cfg, channels, sources.backup, process.env.REAL_DEBRID_TOKEN, process.env.TORBOX_TOKEN, keptFixtures(), fb)
+  const feed = buildAppFeed(cfg, channels, sources.backup, process.env.REAL_DEBRID_TOKEN, process.env.TORBOX_TOKEN, fb.fixtures, fb)
   return feed
 }
 
 export async function guide() {
-  const [{ channels, xml }, fb] = await Promise.all([curatedGuide(), football(), fixturesReady()])
-  const body = buildAppGuide(channels, xml, Date.now(), titleMatch, keptFixtures(), fb)
-  void judgeFixtures() // the titles this build couldn't place, for the next
+  const [{ channels, xml }, fb] = await Promise.all([curatedGuide(), football()])
+  const body = buildAppGuide(channels, xml, Date.now(), titleMatch, fb.fixtures, fb)
   return new Response(body, { headers: { 'Content-Type': 'application/gzip' } })
 }
 

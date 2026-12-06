@@ -18,7 +18,7 @@ import { audioRank, detailRank, qualityOf } from './quality.js'
 import { flakyRank } from './flaky.js'
 import { jsonFile, writeAtomic } from './fs.js'
 import { COMPS, fixtureKey, FIXTURE, learnedCompetitions, matchState, namedCompetitions, OTHER_SPORT, SHOW, vetoed, WOMEN, YOUTH, type MatchState } from './match.js'
-import { applyListings, fetchListings, judgeSameMatches, placeListings, sameMatch, type Placed } from './tv-listings.js'
+import { applyListings, fetchListings, placeListings, sameMatch, type Placed } from './tv-listings.js'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { BACKUP_ID, backupConfigFromEnv, configFromEnv, download, guideUrl, languageRank, liveList, type LiveStream, SEPARATOR, streamUrl, type XtreamConfig } from './provider.js'
@@ -1442,7 +1442,6 @@ async function buildCuratedGuide(): Promise<{ channels: Channel[]; xml: string }
   }
   const [channels, providerXml, myepg, listings] = await Promise.all([channelsPromise, providerGuide.job, guides.job, fetchListings()])
   const xml = buildEventEpg(channels, providerXml, myepg, placeListings(channels, listings))
-  void judgeSameMatches() // for the next build
   Bun.gc(true) // hand back the build's garbage now: Bun otherwise keeps it resident, and the next build starts from there
   return { channels, xml }
 }

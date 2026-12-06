@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { matchState, type EspnEvent } from './live-matches.js'
+import { matchState, type EspnEvent } from './football.js'
 
 const now = Date.parse('2026-11-08T17:00:00Z')
 const event = (state: string, extra: Partial<EspnEvent['status']['type']> = {}, clock = "67'", date = '2026-11-08T16:30Z'): EspnEvent => ({
+  id: '1',
   date,
   status: { displayClock: clock, type: { state, ...extra } },
   competitions: [{ competitors: [

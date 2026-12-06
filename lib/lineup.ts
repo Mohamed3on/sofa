@@ -6,7 +6,6 @@
 // or its re-runs and competitions are worked out without them.
 import { fetchCuratedChannels, withBackupFeeds, withCompetitionGroups, type Channel } from './curation.js'
 import { guideUpcoming } from './app-feed.js'
-import { fixturesReady } from './fixtures.js'
 import { backupConfigFromEnv, configFromEnv, type BackupConfig, type XtreamConfig } from './provider.js'
 
 /** Where a lineup comes from. */
@@ -27,7 +26,7 @@ export function providerSources(cfg: XtreamConfig = configFromEnv(), { vod = tru
   return {
     curated: () => fetchCuratedChannels(cfg, vod),
     backup: spares ? backupConfigFromEnv() : undefined,
-    upcoming: async () => (guide ? (await fixturesReady(), guideUpcoming()) : new Map()),
+    upcoming: async () => (guide ? guideUpcoming() : new Map()),
   }
 }
 

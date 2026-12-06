@@ -5,10 +5,10 @@ import { chanKey, channelPicture, isAbroad, curatedGuide, replayAirings, saneFps
 import { COMPS, couldBeLiveMatch, learnedCompetitions, sharedWords, sideWords } from './match.js'
 import { VPN_HOST, type BackupConfig, type XtreamConfig } from './provider.js'
 import type { TitleMatch } from './crests.js'
-import { fixtureCrests, fixturesVersion, fixtureVerdict, judgeFixtures, keptFixtures, slotFixture, type Fixtures } from './fixtures.js'
+import { fixtureCrests, fixturesVersion, fixtureVerdict, slotFixture, type Fixtures } from './fixtures.js'
 import { medianMbps, qualityOf } from './quality.js'
 import { flakyRank } from './flaky.js'
-import type { Football } from './football.js'
+import { football as footballData, type Football } from './football.js'
 
 export interface AppChannel {
   id: number
@@ -239,10 +239,9 @@ let upcomingOf: { xml: string; fixtures: number; upcoming: Map<string, Map<strin
 /** [upcomingCompetitions] of the current guide, for withCompetitionGroups; none (groups by name only) if it fails. */
 export async function guideUpcoming(): Promise<Map<string, Map<string, number>>> {
   try {
-    const { channels, xml } = await curatedGuide()
-    if (upcomingOf?.xml !== xml || upcomingOf.fixtures !== fixturesVersion) {
-      upcomingOf = { xml, fixtures: fixturesVersion, upcoming: upcomingCompetitions(channels, xml, Date.now(), keptFixtures()) }
-      void judgeFixtures() // the titles this pass couldn't place, for the next
+    const [{ channels, xml }, fb] = await Promise.all([curatedGuide(), footballData()])
+    if (upcomingOf?.xml !== xml || upcomingOf.fixtures !== fixturesVersion()) {
+      upcomingOf = { xml, fixtures: fixturesVersion(), upcoming: upcomingCompetitions(channels, xml, Date.now(), fb.fixtures) }
     }
     return upcomingOf.upcoming
   } catch {

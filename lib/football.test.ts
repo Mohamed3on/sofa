@@ -23,7 +23,7 @@ test('a cold start waits for the team lists before keying Transfermarkt names; n
   })
   expect(fb.marks).toEqual({ lyon: { form: 'top', gap: 9 }, 'le havre': { form: 'bottom', gap: -12 } })
   expect(fb.teamKey('Spagna')).toBe('spain')
-  expect(await football()).toBe(fb) // the same sources answer the same keys, not built again
+  expect((await football()).values).toBe(fb.values) // the same sources answer the same keys, not built again
 })
 
 test('a match is worth both squads, raised by the sides\' points gaps and form, at most by half', async () => {

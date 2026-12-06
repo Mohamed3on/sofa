@@ -8,8 +8,7 @@
 import { fileURLToPath } from 'node:url'
 import { chanKey, unxml, type Channel } from './curation.js'
 import { couldBeLiveMatch, FIXTURE, namesSides, teamWords, VERSUS } from './match.js'
-import { jsonFile } from './fs.js'
-import { askJev } from './jev.js'
+import { jevCache } from './jev-cache.js'
 
 /** [home]: the group(s) of the site's country, whose channels its names map to; [mdy]: month-first dates. */
 interface Site { url: string; home: string | string[]; tz: string; mdy?: true }
@@ -184,49 +183,27 @@ export function applyListings(
 }
 
 // Jev's verdicts on [SameMatch] pairs, by [programme, listed] (a Noul: 0.7 and over is one match, 0.3 and under
-// two, between unsettled, which leaves the guide as the team words had it). A guide build asks nothing:
-// it takes the verdicts it has and notes the pairs it lacks, judged after it (judgeSameMatches) for the next build.
-const verdicts = jsonFile<Record<string, number>>(
-  () => process.env.SAME_MATCH_FILE ?? fileURLToPath(new URL('../.cache/jev-same-match.json', import.meta.url)), () => ({}))
-const unjudged = new Map<string, [string, string]>()
-const KEEP_VERDICTS = 20_000
+// two, between unsettled, which leaves the guide as the team words had it), asked after the build that met them.
+const verdicts = jevCache<[string, string], number>({
+  name: 'same-match',
+  file: () => process.env.SAME_MATCH_FILE ?? fileURLToPath(new URL('../.cache/jev-same-match.json', import.meta.url)),
+  state: 'A football match listed by a TV listings site for some channel, and a programme in another channel\'s TV guide airing at the same time.',
+  question: ([programme, listed]) => ({
+    type: 'noul',
+    instructions: `Is the guide programme "${programme}" the listed match "${listed}"?`,
+    criteria: {
+      true: 'Both name the same two teams, in any language, spelling or order',
+      false: 'They name at least one different team, or the programme is not a live match of those teams',
+    },
+  }),
+  answer: (a) => typeof a.noul === 'number' ? a.noul : undefined,
+})
 
 export const sameMatch: SameMatch = (programme, listed) => {
   const k = JSON.stringify([programme, listed])
   const v = verdicts.read()[k]
-  if (v === undefined) unjudged.set(k, [programme, listed])
+  if (v === undefined) verdicts.note(k, [programme, listed])
   return v === undefined || (v > 0.3 && v < 0.7) ? undefined : v >= 0.7
-}
-
-const STATE = 'A football match listed by a TV listings site for some channel, and a programme in another channel\'s TV guide airing at the same time.'
-const sameQuestion = (programme: string, listed: string) => ({
-  type: 'noul' as const,
-  instructions: `Is the guide programme "${programme}" the listed match "${listed}"?`,
-  criteria: {
-    true: 'Both name the same two teams, in any language, spelling or order',
-    false: 'They name at least one different team, or the programme is not a live match of those teams',
-  },
-})
-
-let judging: Promise<void> | undefined
-/** Has Jev judge the pairs builds have noted and not had judged; one run at a time. A failed run's pairs come back next build. */
-export function judgeSameMatches(): Promise<void> {
-  if (judging || !unjudged.size) return judging ?? Promise.resolve()
-  const pairs = [...unjudged]
-  unjudged.clear()
-  judging = askJev(STATE, Object.fromEntries(pairs.map(([, [p, l]], i) => [`q${i}`, sameQuestion(p, l)])))
-    .then(async (answers) => {
-      await verdicts.update((cur) => {
-        const all = { ...cur }
-        pairs.forEach(([k], i) => { const n = answers[`q${i}`]?.noul; if (typeof n === 'number') all[k] = n })
-        const keys = Object.keys(all)
-        for (const k of keys.slice(0, Math.max(0, keys.length - KEEP_VERDICTS))) delete all[k] // oldest first
-        return all
-      })
-    })
-    .catch((e) => console.warn(`same-match judge: ${e instanceof Error ? e.message : e}`))
-    .finally(() => { judging = undefined })
-  return judging
 }
 
 const LISTINGS_TTL = 2 * 3600_000

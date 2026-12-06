@@ -1,7 +1,7 @@
 // TypeSafe's Jev (https://docs.typesafe.ai): typed, calibrated judgments for calls our regexes
 // can't make reliably — whether two channel names are one channel, whether a guide programme is the match a
 // TV listings site lists. The request path never waits on it: offline scripts ask, and guide builds have
-// their missing verdicts judged after them (lib/tv-listings.ts judgeSameMatches). Billing is per
+// their missing verdicts judged after them (lib/jev-cache.ts). Billing is per
 // input token, so callers batch questions (each question carries its own item — a shared state
 // referenced by index measured less accurate) and cache every verdict.
 
