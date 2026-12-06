@@ -54,10 +54,6 @@ class Unmute : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        val channel = NotificationChannel("unmute", "Volume up unmutes", NotificationManager.IMPORTANCE_MIN)
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        val note = Notification.Builder(this, channel.id).setSmallIcon(android.R.drawable.ic_lock_silent_mode_off).build()
-        startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         heard = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
         val filter = IntentFilter("android.media.VOLUME_CHANGED_ACTION").apply { addAction(MUTE_CHANGED) }
         ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -70,7 +66,15 @@ class Unmute : Service() {
         super.onDestroy()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
+    // Every startForegroundService needs its own startForeground, not just the first: the app and the update broadcast
+    // both start it, and the second, unanswered, made Android kill the process ~10 s later.
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val channel = NotificationChannel("unmute", "Volume up unmutes", NotificationManager.IMPORTANCE_MIN)
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        val note = Notification.Builder(this, channel.id).setSmallIcon(android.R.drawable.ic_lock_silent_mode_off).build()
+        startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        return START_STICKY
+    }
     override fun onBind(intent: Intent?) = null
 
     /** Starts it at boot and after an update (which stops it); the app starts it too, so a fresh install needs no reboot. */
