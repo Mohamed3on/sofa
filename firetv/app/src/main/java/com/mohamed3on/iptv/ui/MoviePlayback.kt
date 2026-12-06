@@ -8,6 +8,7 @@ import androidx.media3.common.text.CueGroup
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import com.mohamed3on.iptv.data.FoundSubtitle
+import com.mohamed3on.iptv.player.NO_AUTOPLAY
 import com.mohamed3on.iptv.player.SubtitleFetch
 import com.mohamed3on.iptv.player.SubtitleOption
 import com.mohamed3on.iptv.player.SubtitleState
@@ -184,7 +185,7 @@ internal val LocalIdleWatch = compositionLocalOf<IdleWatch?> { null }
 @Composable
 internal fun MoviePlayback(
     movie: Movie, of: PlayOf, from: Long, fallback: Copy?, iptvUrl: (Copy, String?) -> String,
-    onEnded: () -> Unit, onClose: () -> Unit, onNext: (() -> Unit)? = null,
+    onEnded: (next: Boolean) -> Unit, onClose: () -> Unit, onNext: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val graph = context.graph
@@ -194,7 +195,7 @@ internal fun MoviePlayback(
     val scope = rememberCoroutineScope()
     val close by rememberUpdatedState(onClose)
     val ended by rememberUpdatedState(onEnded)
-    val opened = remember { openFilmPlay(context, window, graph, of, from, fallback, iptvUrl, scope, { ended() }, { close() }) }
+    val opened = remember { openFilmPlay(context, window, graph, of, from, fallback, iptvUrl, scope, { ended(it) }, { close() }) }
     val exo = opened.exo
     val play = opened.play
     val session = play.session
@@ -289,23 +290,17 @@ internal fun MoviePlayback(
     val cornerHeight = remember { mutableIntStateOf(0) }
     val controlsLift = animateFloatAsState(if (controls && !error) controlsHeight.intValue.toFloat() else 0f, Motion.panel(reduced), label = "lift")
 
-    // Post-play: an episode with one after it shows that one's card over its end credits (else its last 20 s);
-    // OK plays it, Back keeps the credits. Its fill drains over the credits to the file's end, where the next
-    // episode plays with Autoplay on (Options).
-    val nextUp = remember(of) { nextUpOf(graph.titles, of) }
+    // Post-play, as the play's EpisodeEnd says: an episode with one after it shows that one's card over its end credits;
+    // OK plays it, Back keeps the credits. Its fill drains over the credits to the file's end, where the next episode
+    // plays with Autoplay on (Options).
+    val nextUp = remember(of) { nextCardOf(graph.titles, of) }
     val credits by remember { opened.plan.state.map { it.answer?.copies?.credits }.distinctUntilChanged() }.collectAsState(null)
     var card by remember { mutableStateOf(false) }
-    var dismissed by remember { mutableStateOf(false) }
-    var creditsFrom by remember { mutableLongStateOf(0L) }
     val drain = remember { Animatable(0f) }
-    LaunchedEffect(onNext != null && nextUp != null, credits, dismissed) {
-        card = false
-        if (onNext == null || nextUp == null || dismissed) return@LaunchedEffect
+    fun fill() = play.end.card(exo.currentPosition, exo.duration, credits)
+    LaunchedEffect(credits) {
         while (true) {
-            val dur = exo.duration
-            val at = exo.currentPosition
-            creditsFrom = knownCredits(credits, dur) ?: (dur - CREDITS_FALLBACK_MS)
-            card = dur > 0 && at >= creditsFrom && at < dur
+            card = fill() != null
             delay(500)
         }
     }
@@ -333,14 +328,12 @@ internal fun MoviePlayback(
         session.seek((dur - back).coerceAtLeast(0))
     }
     fun playNext() {
-        if (dismissed) return
-        dismissed = true
-        onNext?.let { next -> play.next(next, done = true) }
+        card = false
+        if (play.end.accept()) onNext?.let { next -> play.next(next, done = true) }
     }
     LaunchedEffect(card, ui.playing) {
         if (!card) return@LaunchedEffect drain.snapTo(0f)
-        val dur = exo.duration
-        fun elapsed() = ((exo.currentPosition - creditsFrom).toFloat() / (dur - creditsFrom)).coerceIn(0f, 1f)
+        fun elapsed() = fill() ?: 1f
         drain.snapTo(elapsed())
         if (!ui.playing) return@LaunchedEffect
         // Reduced motion: the fill steps once a second instead of gliding.
@@ -348,7 +341,7 @@ internal fun MoviePlayback(
             delay(1_000)
             drain.snapTo(elapsed())
         }
-        else drain.animateTo(1f, tween((dur - exo.currentPosition).toInt().coerceAtLeast(0), easing = LinearEasing))
+        else drain.animateTo(1f, tween((exo.duration - exo.currentPosition).toInt().coerceAtLeast(0), easing = LinearEasing))
     }
     // While the controls show, the bar follows the player; elapsed and remaining recompose once a second.
     LaunchedEffect(controls) {
@@ -427,7 +420,10 @@ internal fun MoviePlayback(
                     }
                     FilmAction.Accept -> session.accept()
                     FilmAction.NextEpisode -> playNext()
-                    FilmAction.DismissCard -> dismissed = true
+                    FilmAction.DismissCard -> {
+                        play.end.dismiss()
+                        card = false
+                    }
                     FilmAction.Wake -> {}
                     FilmAction.Swallow -> {}
                 }
@@ -794,33 +790,23 @@ private fun headingOf(movie: Movie, of: PlayOf): Heading {
     return Heading(show.title, listOfNotNull(e.code, e.title.takeUnless { it.isEmpty() || GENERIC_EPISODE.matches(it) }).joinToString(" · "), show.badge)
 }
 
-/** Without known credits, the card comes this long before the end. */
-private const val CREDITS_FALLBACK_MS = 20_000L
 private val CARD_WIDTH = 400.dp
 private val STILL = DpSize(128.dp, 72.dp)
 private val STILL_SHAPE = RoundedCornerShape(Radius.row)
 /** "Episode 4" says nothing a number doesn't. */
 private val GENERIC_EPISODE = Regex("""(?i)episode\s*\d+""")
 
-/**
- * The end credits' start, trusted only when it falls in this file's last 30% (the box's times are for the episode,
- * and a different cut can move them). Without it the card comes 20 s before the end and doesn't count down.
- */
-private fun knownCredits(credits: Long?, duration: Long): Long? =
-    credits?.takeIf { it in (duration * 7 / 10) until duration }
-
 /** The episode after the one playing, as its card shows it. */
 private class NextUp(val episode: Episode, val line: String, val caption: String?, val still: String?)
 
-/** From the show's episodes the app already holds: none for a film, the last episode, or a show not loaded. */
-private fun nextUpOf(titles: TitlesClient, of: PlayOf): NextUp? {
+/** [of]'s next episode as its card shows it: none for a film or the last episode. */
+private fun nextCardOf(titles: TitlesClient, of: PlayOf): NextUp? {
     val now = of.episode ?: return null
-    val show = titles.peekShowOf(of.title) ?: return null
-    val i = show.episodes.indexOfFirst { if (now.titleId.isNotEmpty()) it.titleId == now.titleId else it.id == now.id }
-    val next = show.episodes.getOrNull(i + 1)?.takeIf { i >= 0 } ?: return null
+    val next = of.next ?: return null
+    val show = titles.peekShowOf(of.title)
     val name = next.title.takeUnless { it.isEmpty() || GENERIC_EPISODE.matches(it) }
     val still = next.image.ifEmpty { null }?.let { tmdbAt(it, "w300") }
-        ?: show.backdrop.ifEmpty { null }?.let { tmdbAt(it, "w300") }
+        ?: show?.backdrop?.ifEmpty { null }?.let { tmdbAt(it, "w300") }
         ?: of.title.poster.ifEmpty { null }?.let(::posterUrl)
     return NextUp(next, listOfNotNull(next.code, name).joinToString(" · "), if (next.season != now.season) "Starts season ${next.season}" else null, still)
 }

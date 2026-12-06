@@ -62,8 +62,8 @@ class FilmPlay(
     val session: FilmSession,
     private val stores: PlayStores,
     scope: CoroutineScope,
-    /** It played to the end: the next episode, else back to the titles. */
-    private val onEnded: () -> Unit,
+    /** It played to the end: the next episode when [next] (Autoplay, [EpisodeEnd.ended]), else back to the titles. */
+    private val onEnded: (next: Boolean) -> Unit,
     /** It was left: back to the titles. */
     private val onClose: () -> Unit,
     /** Each new IP (network or VPN): a debrid link is tied to the old one (KTD2). */
@@ -72,7 +72,11 @@ class FilmPlay(
     private val premiumEnded: Flow<String> = emptyFlow(),
     /** What else the play holds (decoder, subtitles, meter), let go after the session. */
     private val release: () -> Unit = {},
+    /** Whether the end of an episode plays the next one ([NO_AUTOPLAY] unset). */
+    autoplay: () -> Boolean = { true },
 ) {
+    /** The end of the episode: the next one's card, and the show moving on to it. */
+    val end = EpisodeEnd(of.next, autoplay) { next -> stores.shows.save(of.title, 0, 0, next.titleId, next.code) }
     private val jobs = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
     /** Whether it played since it opened (or since an episode moved on): only then is its place worth keeping. */
     var started = false
@@ -93,7 +97,7 @@ class FilmPlay(
                     FilmPhase.Ended -> {
                         record(player.duration, player.duration)
                         started = false
-                        onEnded()
+                        onEnded(end.ended())
                     }
                     // Every copy failed: the place stays as it was left.
                     FilmPhase.Unavailable -> save()
@@ -146,6 +150,7 @@ class FilmPlay(
      */
     fun next(play: () -> Unit, done: Boolean = false) {
         if (done && started) record(player.duration, player.duration) else save()
+        end.moveOn()
         started = false
         play()
     }
@@ -172,11 +177,10 @@ class FilmPlay(
             if (e != null && stores.followed.find(of.title.titleId)?.episode != e.titleId)
                 stores.followed.merge(listOf(of.title.resume(pos, dur, e.titleId, e.code, stores.now())))
         }
-        val next = of.next?.takeIf { finished(pos, dur) }
         when {
             e == null -> stores.films.save(of.title, pos, dur)
             // Finished, however it was left (its end, Back over the credits): the show moves on to the next episode.
-            next != null -> stores.shows.save(of.title, 0, 0, next.titleId, next.code)
+            of.next != null && finished(pos, dur) -> end.moveOn()
             else -> stores.shows.save(of.title, pos, dur, e.titleId, e.code)
         }
     }
@@ -198,7 +202,7 @@ class ExoFilmPlay(val exo: ExoPlayer, val play: FilmPlay, val plan: CopyPlan, va
  */
 fun openFilmPlay(
     context: Context, window: Window?, graph: AppGraph, of: PlayOf, from: Long, fallback: Copy?, iptvUrl: (Copy, String?) -> String,
-    scope: CoroutineScope, onEnded: () -> Unit, onClose: () -> Unit,
+    scope: CoroutineScope, onEnded: (next: Boolean) -> Unit, onClose: () -> Unit,
 ): ExoFilmPlay {
     val title = of.id
     // The file's size, for its bitrate in the film's quality reading.
@@ -283,6 +287,7 @@ fun openFilmPlay(
             exo.release()
             meter.finish().forEach { (bucket, mbps) -> Log.i("IptvCapacity", "${bucket.first} ${bucket.second}: $mbps Mbps") }
         },
+        autoplay = { graph.prefs.get(NO_AUTOPLAY) == null },
     )
     plan.hold() // built: release (the play's close) lets it go
     return ExoFilmPlay(exo, play, plan, surface, subtitles, fetched) {

@@ -51,7 +51,7 @@ class FilmPlayTest {
             ResumeStore(store, "films"), ResumeStore(store, "shows"), WatchedStore(store, "wf"), WatchedStore(store, "we"),
             ResumeStore(store, "followed"), { trakt += it }, { testScheduler.currentTime },
         )
-        val play = FilmPlay(of, player, session, stores, backgroundScope, { events += "ended" }, { events += "closed" })
+        val play = FilmPlay(of, player, session, stores, backgroundScope, { events += if (it) "next" else "ended" }, { events += "closed" })
         play.start(Place(0, audio = "en"), null)
         runCurrent()
         return Rig(play, player, stores, trakt, events)
@@ -105,5 +105,17 @@ class FilmPlayTest {
         r.play.leave()
         assertEquals(second.titleId, r.stores.shows.find(show.titleId)?.episode)
         assertEquals(0L, r.stores.shows.startAt(show.titleId, second.titleId))
+    }
+
+    @Test fun `an episode played to the end moves its show on and plays the next one`() = runTest {
+        val second = Episode(id = 4, titleId = "tv:1396:s1e2", season = 1, episode = 2)
+        val r = rig(PlayOf(show, pilot, second))
+        r.player.seek(r.player.duration)
+        r.player.end()
+        runCurrent()
+        assertEquals(listOf("next"), r.events)
+        assertEquals(second.titleId, r.stores.shows.find(show.titleId)?.episode)
+        r.play.close()
+        assertEquals(second.titleId, r.stores.shows.find(show.titleId)?.episode)
     }
 }

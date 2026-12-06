@@ -12,7 +12,6 @@ import com.mohamed3on.iptv.system.Check
 import com.mohamed3on.iptv.ui.LibraryPage
 import com.mohamed3on.iptv.ui.LiveLine
 import com.mohamed3on.iptv.ui.MoviesNavigator
-import com.mohamed3on.iptv.ui.NO_AUTOPLAY
 import com.mohamed3on.iptv.ui.nextUpOf
 import com.mohamed3on.iptv.ui.upNextOf
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -67,36 +66,27 @@ class MoviesNavigatorTest {
         assertEquals(LibraryPage.Cast(Person(7, "Actor")), nav.pages.single())
     }
 
-    @Test fun `a show resumes on its first unwatched episode, an end plays the next until the last, or with Autoplay off only moves it on`() = runTest {
+    @Test fun `a show resumes on its first unwatched episode, an end plays the next until the last, or goes back`() = runTest {
         val nav = nav()
         watched = setOf("tv:3:s1e1")
         nav.resume(show, fromStart = false)
         runCurrent()
         assertEquals(1, nav.playing?.show?.index)
         assertEquals("play:tv:3", screen)
-        nav.ended()
+        nav.ended(next = true)
         assertEquals("tv:3:s1e3", nav.playing?.title)
         assertEquals(0L, nav.playing?.from)
-        assertEquals("tv:3:s1e3", shows.find("tv:3")?.episode) // Up next moves on with it
         assertFalse(nav.hasNext)
-        nav.ended()
+        nav.ended(next = true)
         assertNull(nav.playing)
         assertEquals("movies", screen)
 
-        prefs.put(NO_AUTOPLAY, "1")
-        watched = setOf("tv:3:s1e1")
-        shows.remove("tv:3")
-        nav.resume(show, fromStart = false)
-        runCurrent()
-        nav.ended()
-        assertNull(nav.playing)
-        assertEquals("tv:3:s1e3", shows.find("tv:3")?.episode) // the show moves on, nothing plays
+        // Autoplay off: back where it was played from; the play moved the show on (EpisodeEnd), so it resumes there.
+        shows.save(show, 0, 0, "tv:3:s1e3", "S1 E3")
         nav.resume(show, fromStart = false)
         runCurrent()
         assertEquals("tv:3:s1e3", nav.playing?.title)
-        assertEquals(0L, nav.playing?.from)
-        assertFalse(nav.hasNext)
-        nav.ended()
+        nav.ended(next = false)
         assertNull(nav.playing)
         assertEquals("movies", screen)
     }

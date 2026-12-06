@@ -40,8 +40,6 @@ private const val MAX_PAGES = 6
 /** The next episode is prepared this long after one starts, so its start has the line to itself. */
 private const val NEXT_WARM_MS = 15_000L
 /** What was played (or a followed show's episode aired) within this long is Up next; older shows nowhere. */
-/** Set when the owner turned Autoplay next episode off (Options); shared by their devices. */
-internal const val NO_AUTOPLAY = "movies.noAutoplay"
 private const val RECENT_DAYS = 7L
 
 /** A show's episode on screen: the show, its episodes, and which one plays. */
@@ -139,26 +137,17 @@ internal class MoviesNavigator(
         }
     }
 
-    /** The episode after the one playing, from its start; false when there is none. */
+    /** The episode after the one playing, from its start (the play has moved the show on to it); false when there is none. */
     fun nextEpisode(): Boolean {
-        val s = moveOn() ?: return false
+        val s = playing?.show?.takeIf { hasNext } ?: return false
         onScreen(episode(s.show, s.episodes, s.index + 1, 0))
         return true
     }
 
-    /** The end of a film or episode: the next episode with Autoplay on, else back where it was played from, the show moved on to it. */
-    fun ended() {
-        if (prefs.get(NO_AUTOPLAY) == null && nextEpisode()) return
-        moveOn()
+    /** The end of a film or episode: the [next] episode (Autoplay, [com.mohamed3on.iptv.player.EpisodeEnd.ended]), else back where it was played from. */
+    fun ended(next: Boolean) {
+        if (next && nextEpisode()) return
         stop()
-    }
-
-    /** The show playing continues from its next episode (even one left in its first minute); null when there is none. */
-    private fun moveOn(): ShowPlay? {
-        val s = playing?.show?.takeIf { it.index < it.episodes.lastIndex } ?: return null
-        val next = s.episodes[s.index + 1]
-        shows.save(s.show, 0, 0, next.titleId, next.code)
-        return s
     }
 
     /** The player closed: back where it was played from. */
