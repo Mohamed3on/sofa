@@ -131,6 +131,7 @@ import com.mohamed3on.iptv.data.TROPHY
 import com.mohamed3on.iptv.data.shownTitle
 import com.mohamed3on.iptv.data.groupName
 import com.mohamed3on.iptv.data.liveNow
+import com.mohamed3on.iptv.data.todayMatches
 import com.mohamed3on.iptv.data.ZapContext
 import com.mohamed3on.iptv.data.dayEnd
 import com.mohamed3on.iptv.ui.theme.StatusPill
@@ -401,13 +402,13 @@ fun ChannelOverlay(
     guide: GuideDb?,
     clock: State<Long>,
     current: Channel?,
-    context: ZapContext?,
+    context: ZapContext,
     open: Boolean,
     opens: Int,
     memory: ListMemory,
     startInGroups: Boolean,
-    onPick: (channel: Channel, context: ZapContext?) -> Unit,
-    onPreview: ((channel: Channel, context: ZapContext?) -> Unit)?,
+    onPick: (channel: Channel, context: ZapContext) -> Unit,
+    onPreview: ((channel: Channel, context: ZapContext) -> Unit)?,
     modifier: Modifier = Modifier,
     updateRow: LazyListScope.() -> Unit = {},
     entrance: () -> Float = { 1f },
@@ -436,7 +437,7 @@ fun ChannelOverlay(
         snapshotFlow { clock.value }.collectLatest { now ->
             // A guide swapped mid-read (null) keeps what is shown.
             live = feed.liveNow(guide, scores.value, now) ?: return@collectLatest
-            today = feed.liveNow(guide, scores.value, now, until = dayEnd(now))?.matches ?: return@collectLatest
+            today = feed.todayMatches(guide, scores.value, now, dayEnd(now)) ?: return@collectLatest
         }
     }
 
@@ -444,7 +445,7 @@ fun ChannelOverlay(
         mutableStateOf(
             when {
                 memory.inSearch && !startInGroups -> SearchSource
-                current != null && context?.channels?.any { it.identity == current.identity } == true -> LiveSource
+                current != null && context.channels.any { it.identity == current.identity } == true -> LiveSource
                 else -> GroupSource(current?.group ?: feed.groups.first())
             },
         )
@@ -761,7 +762,7 @@ fun ChannelOverlay(
     }
 
     /** A row chosen: tuned behind the list to preview it, or, when it is the one playing, watched full screen. */
-    fun choose(channel: Channel, context: ZapContext?) {
+    fun choose(channel: Channel, context: ZapContext) {
         val preview = onPreview
         if (preview != null && channel.family != playing?.family) preview(channel, context) else onPick(channel, context)
     }
@@ -980,18 +981,21 @@ fun ChannelOverlay(
                     val upDown = code == AndroidKeyEvent.KEYCODE_DPAD_UP || code == AndroidKeyEvent.KEYCODE_DPAD_DOWN
                     // Live now, as full screen: Up/Down the next or previous match (its first channel), CH+/CH− through the
                     // match's own channels (CH+ up the list, as Up is). A fresh press wraps round; a held one stops at the end.
-                    val starts = if (source == LiveSource && (channelKey || upDown)) items?.let { l -> l.indices.filter { i -> l[i] is MatchItem || l[i] is LiveItem } } else null
-                    val now = live
-                    if (!starts.isNullOrEmpty() && now != null && !onKeyboard) {
+                    // Each match's row: its index in the list, and its entry.
+                    val starts = if (source == LiveSource && (channelKey || upDown)) items?.let { l ->
+                        l.indices.mapNotNull { i -> when (val row = l[i]) { is MatchItem -> i to row.entry; is LiveItem -> i to row.entry; else -> null } }
+                    } else null
+                    val liveNow = live
+                    if (!starts.isNullOrEmpty() && liveNow != null && !onKeyboard) {
                         val list = items!!
                         if (it.type == KeyEventType.KeyDown) {
-                            val entry = { j: Int -> when (val row = list[starts[j]]) { is MatchItem -> row.entry; else -> (row as LiveItem).entry } }
-                            val k = starts.indexOfLast { i -> i <= focusedIndex }.coerceAtLeast(0)
+                            val k = starts.indexOfLast { (i) -> i <= focusedIndex }.coerceAtLeast(0)
                             val down = code == AndroidKeyEvent.KEYCODE_DPAD_DOWN || code == AndroidKeyEvent.KEYCODE_CHANNEL_DOWN
-                            val step = now.step(list.getOrNull(focusedIndex)?.target, match = upDown, down = down, wrap = it.nativeKeyEvent.repeatCount == 0, at = entry(k))
-                            starts.indices.firstOrNull { j -> entry(j) == step?.match }?.let { j ->
-                                val rows = (starts[j] until (starts.getOrNull(j + 1) ?: list.size)).filter { i -> list[i].focusable }
-                                (rows.firstOrNull { i -> list[i].target?.family == step!!.channel.family } ?: rows.firstOrNull())?.let { i -> focusChannels(i) }
+                            val step = liveNow.step(list.getOrNull(focusedIndex)?.target, match = upDown, down = down, wrap = it.nativeKeyEvent.repeatCount == 0, at = starts[k].second)
+                            val j = starts.indexOfFirst { (_, entry) -> entry == step?.match }
+                            if (step != null && j >= 0) {
+                                val rows = (starts[j].first until (starts.getOrNull(j + 1)?.first ?: list.size)).filter { i -> list[i].focusable }
+                                (rows.firstOrNull { i -> list[i].target?.family == step.channel.family } ?: rows.firstOrNull())?.let { i -> focusChannels(i) }
                             }
                         }
                         return@onKeyEvent true
@@ -1090,14 +1094,14 @@ fun ChannelOverlay(
                                     val on = item.channel.family == current?.family
                                     FeedRow(
                                         item.channel, playing = on, watchHint = watchHint && on, focus = focus, onFocused = onFocused,
-                                        onClick = { choose(item.channel, if (item.zap) live?.contextFor(item.channel) else null) },
+                                        onClick = { choose(item.channel, live?.takeIf { item.zap }?.contextFor(item.channel) ?: ZapContext.Group) },
                                     )
                                 } else {
                                     val on = item.channel.family == current?.family
                                     ChannelRow(
                                         item.channel, nowNext[item.channel.tvgId], clock,
                                         playing = on, watchHint = watchHint && on, focus = focus, onFocused = onFocused,
-                                        onClick = { choose(item.channel, if (item.zap) live?.contextFor(item.channel) else null) },
+                                        onClick = { choose(item.channel, live?.takeIf { item.zap }?.contextFor(item.channel) ?: ZapContext.Group) },
                                         moving = item.key == moving,
                                     )
                                 }
@@ -1105,7 +1109,7 @@ fun ChannelOverlay(
                                     val on = item.entry.tune.family == current?.family
                                     LiveRow(
                                         item.entry, clock, playing = on, watchHint = watchHint && on, focus = focus, onFocused = onFocused,
-                                        onClick = { choose(item.entry.tune, live?.contextFor(item.entry.tune)) },
+                                        onClick = { choose(item.entry.tune, live?.contextFor(item.entry.tune) ?: ZapContext.Group) },
                                     )
                                 }
                                 is TodayItem -> {
@@ -1113,7 +1117,7 @@ fun ChannelOverlay(
                                     // Up/Down full screen then walk this match's channels, else the channel's group.
                                     TodayRow(
                                         item.entry, clock, playing = on, watchHint = watchHint && on, focus = focus, onFocused = onFocused,
-                                        onClick = { choose(item.entry.tune, item.entry.channels.takeIf { it.size > 1 }?.let(ZapContext::Match)) },
+                                        onClick = { choose(item.entry.tune, item.entry.channels.takeIf { it.size > 1 }?.let(ZapContext::Match) ?: ZapContext.Group) },
                                     )
                                 }
                                 NoMatches -> Text("No matches on right now", style = Type.body, modifier = Modifier.padding(horizontal = Space.m, vertical = Space.m))
@@ -1139,7 +1143,7 @@ fun ChannelOverlay(
                                     val on = item.hit.tune.family == current?.family
                                     HitRow(
                                         item.hit, clock, playing = on, watchHint = watchHint && on, focus = focus, onFocused = onFocused,
-                                        onPick = { choose(item.hit.tune, null) },
+                                        onPick = { choose(item.hit.tune, ZapContext.Group) },
                                     )
                                 }
                                 is Note -> Empty(item.title, item.hint)
@@ -1162,7 +1166,7 @@ fun ChannelOverlay(
                     it, guide, clock, stay = { details != null }, onClose = ::closeDetails,
                     onWatch = {
                         closeDetails()
-                        choose(it, null)
+                        choose(it, ZapContext.Group)
                     },
                     modifier = Modifier.padding(start = Space.xl, top = Space.safeY, bottom = Space.safeY).slideFade({ shownNow.value * staggered(entrance()) }, Edge.Right, reduced),
                 )

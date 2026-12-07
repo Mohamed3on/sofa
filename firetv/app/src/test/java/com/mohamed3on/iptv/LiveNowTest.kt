@@ -179,9 +179,15 @@ class LiveNowTest {
         val later = LiveNow(listOf(entry(b), entry(c)), emptyList())
         assertEquals(b, later.step(a2, match = false, down = true)!!.channel)
         assertEquals(c, later.step(a1, match = true, down = false)!!.channel)
-        // Alone in it, or nothing on: nowhere to go in Live now (the key falls back to the group)
-        assertNull(LiveNow(listOf(entry(b)), emptyList()).step(b, true, true))
-        assertNull(LiveNow(emptyList(), emptyList()).step(b, true, true))
+        // The answer full screen tunes by: the channel with its context
+        assertEquals(LiveNow.Zap(a2, ZapContext.Match(listOf(a1, a2))), both.zap(a1, match = false, down = true))
+        assertEquals(LiveNow.Zap(b, ZapContext.Matches(listOf(a1, b, c))), both.zap(a1, match = true, down = true))
+        // Alone in it: Up/Down stay put, CH+/CH− go on in the group; nothing on: the group, with a note
+        val alone = LiveNow(listOf(entry(b)), emptyList())
+        assertNull(alone.step(b, true, true))
+        assertEquals(LiveNow.Zap(null, ZapContext.Group), alone.zap(b, match = true, down = true, orElse = c))
+        assertEquals(LiveNow.Zap(c, ZapContext.Group), alone.zap(b, match = false, down = true, orElse = c))
+        assertEquals(LiveNow.Zap(c, ZapContext.Group, "No matches on right now"), LiveNow(emptyList(), emptyList()).zap(b, match = true, down = true, orElse = c))
     }
 
     // The list steps from the focused row's match: a fresh press wraps round, a held one stops at the end.

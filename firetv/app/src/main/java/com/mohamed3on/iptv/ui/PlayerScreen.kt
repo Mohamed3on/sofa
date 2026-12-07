@@ -242,8 +242,8 @@ private fun PlayerChrome(
     }
     val feed = remember(arranged, idle) { if (idle.isEmpty()) arranged else arranged.copy(hidden = idle) }
     var layer by remember { mutableStateOf(Layer.None) }
-    // What Up/Down walk: a Live now tune carries its list; a tune from a group carries none (its group).
-    var zapContext by remember { mutableStateOf<ZapContext?>(null) }
+    // What Up/Down walk: a Live now tune carries its list; a tune from a group, the group.
+    var zapContext by remember { mutableStateOf<ZapContext>(ZapContext.Group) }
     val zapLock = remember { Mutex() }
     // The last zap's direction, for the banner's motion; null for a jump (a promoted tile).
     var down by remember { mutableStateOf<Boolean?>(true) }
@@ -341,12 +341,11 @@ private fun PlayerChrome(
                 zapLock.withLock {
                     val live = currentLiveNow() ?: return@launch
                     val from = session.state.value.requested
-                    if (live.entries.isEmpty()) note = from?.identity to "No matches on right now"
-                    val step = live.step(from, action.match, action.down)?.channel
-                    // Nowhere to go in Live now: the channel's group, which Up/Down then follow.
-                    val to = step ?: action.orElse ?: return@launch run { bannerKick++ }
+                    val zap = live.zap(from, action.match, action.down, action.orElse)
+                    zap.note?.let { note = from?.identity to it }
+                    val to = zap.to ?: return@launch run { bannerKick++ }
                     down = action.down
-                    zapContext = if (step != null) live.contextFor(to) else null
+                    zapContext = zap.context
                     session.zap(to, feed)
                 }
             }
@@ -357,7 +356,7 @@ private fun PlayerChrome(
             is KeyAction.MoveTile -> tiles.select(neighbourTile(grid.selected, grid.tiles.size, action.key))
             KeyAction.Promote -> {
                 down = null
-                zapContext = null
+                zapContext = ZapContext.Group
                 tiles.promote(session, feed)
             }
             KeyAction.Ignore, KeyAction.Pass -> {}
@@ -558,7 +557,7 @@ private fun PlayerChrome(
                     guide = guide,
                     clock = clock,
                     current = selectedTile ?: state.requested,
-                    context = zapContext.takeIf { !multiView },
+                    context = if (multiView) ZapContext.Group else zapContext,
                     open = listOpen && !movies,
                     opens = opens,
                     memory = memory,
@@ -625,7 +624,7 @@ private fun PlayerChrome(
             asked = askedTitle,
             // A channel picked in Movies & Shows' search: tuned, full screen.
             onTune = {
-                zapContext = null
+                zapContext = ZapContext.Group
                 down = null
                 session.zap(it, feed)
                 toLive(null)
@@ -645,7 +644,7 @@ private fun PlayerChrome(
                     layer = Layer.None
                     if (channel.family != state.requested?.family) {
                         down = null
-                        zapContext = null
+                        zapContext = ZapContext.Group
                         session.zap(channel, feed)
                     }
                 },
@@ -727,10 +726,10 @@ private fun PlayerChrome(
  */
 @Composable
 private fun Banner(
-    channel: Channel, feed: Feed, guide: GuideDb?, clock: State<Long>, tuning: Boolean, badges: List<String>, note: String?, liveNow: ZapContext?,
+    channel: Channel, feed: Feed, guide: GuideDb?, clock: State<Long>, tuning: Boolean, badges: List<String>, note: String?, liveNow: ZapContext,
     health: Health?, info: StreamInfo?,
 ) {
-    val inLiveNow = liveNow?.takeIf { z -> z.channels.any { it.family == channel.family } }
+    val inLiveNow = liveNow.takeIf { z -> z.channels.any { it.family == channel.family } }
     val list = inLiveNow?.channels ?: feed.channelsIn(channel.group)
     val position = list.indexOfFirst { it.identity == channel.identity }.takeIf { it >= 0 } ?: list.indexOfFirst { it.family == channel.family }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.xl), verticalAlignment = Alignment.CenterVertically) {

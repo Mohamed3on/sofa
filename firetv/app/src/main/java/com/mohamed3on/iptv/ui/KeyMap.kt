@@ -32,13 +32,13 @@ enum class Layer { None, ChannelList, Recent, QuickPanel }
 
 /**
  * What a key press needs to know: the requested channel, what is open, and the
- * zap context when the channel was tuned from a list other than its group (Live now); null = its group;
+ * zap context (its group, or Live now when tuned from there);
  * and whether multi-view's tiles are on screen.
  */
 data class PlayerKeys(
     val current: Channel?,
     val layer: Layer = Layer.None,
-    val context: ZapContext? = null,
+    val context: ZapContext = ZapContext.Group,
     val multiView: Boolean = false,
     /** The info view (banner with the stream's numbers) is up. */
     val info: Boolean = false,
@@ -57,7 +57,7 @@ sealed interface KeyAction {
     data object ShowInfo : KeyAction
     data object HideInfo : KeyAction
     /**
-     * A step through Live now as it is at the press ([com.mohamed3on.iptv.data.LiveNow.step]): to the next (or previous)
+     * A step through Live now as it is at the press ([com.mohamed3on.iptv.data.LiveNow.zap]): to the next (or previous)
      * match when [match], else through the match's channels; [orElse] in the channel's group when Live now has nowhere to go.
      */
     data class LiveStep(val down: Boolean, val match: Boolean, val orElse: Channel? = null) : KeyAction
@@ -98,7 +98,7 @@ fun keyAction(key: RemoteKey, screen: PlayerKeys, feed: Feed): KeyAction {
             val down = key == RemoteKey.Down || key == RemoteKey.ChannelDown
             val inGroup = feed.zapNeighbour(current, down)
             when {
-                screen.context == null -> inGroup?.let { KeyAction.Zap(it, down) } ?: KeyAction.Ignore
+                screen.context == ZapContext.Group -> inGroup?.let { KeyAction.Zap(it, down) } ?: KeyAction.Ignore
                 // Tuned from Live now: Up/Down step through the matches, CH+/CH− through the match's own channels.
                 else -> KeyAction.LiveStep(down, match = key == RemoteKey.Up || key == RemoteKey.Down, orElse = inGroup)
             }

@@ -17,11 +17,13 @@ data class LiveEntry(
 }
 
 /**
- * What Up/Down walk after a tune from Live now: its matches, or one match's channels (no context: the channel's group).
- * [channels] are as they were at the tune, for the banner's "2 of 5"; each step reads Live now as it is ([LiveNow.step]).
+ * What Up/Down walk after a tune: the channel's group, or from Live now its matches or one match's channels. [channels]
+ * are Live now's as they were at the tune, for the banner's "2 of 5" (none for a group, which the feed lists); each step
+ * reads Live now as it is ([LiveNow.zap]).
  */
 sealed interface ZapContext {
     val channels: List<Channel>
+    data object Group : ZapContext { override val channels = emptyList<Channel>() }
     data class Matches(override val channels: List<Channel>) : ZapContext
     data class Match(override val channels: List<Channel>) : ZapContext
 }
@@ -46,6 +48,19 @@ data class LiveNow(val matches: List<LiveEntry>, val slots: List<LiveEntry>) {
     /** Where a step lands: the match, and the channel to tune. */
     data class Step(val match: LiveEntry, val channel: Channel)
 
+    /** A full-screen step's answer: the channel to tune (none: stay) with what Up/Down walk after it, and a [note] to show. */
+    data class Zap(val to: Channel?, val context: ZapContext, val note: String? = null)
+
+    /**
+     * The full-screen step from [from] ([step], wrapping round). With nowhere to go in Live now, [orElse] (the channel's
+     * neighbour in its group, which Up/Down then follow) for a step through a match's channels, or once nothing is on.
+     */
+    fun zap(from: Channel?, match: Boolean, down: Boolean, orElse: Channel? = null): Zap {
+        val note = if (entries.isEmpty()) "No matches on right now" else null
+        step(from, match, down)?.let { return Zap(it.channel, contextFor(it.channel), note) }
+        return Zap(orElse?.takeIf { !match || entries.isEmpty() }, ZapContext.Group, note)
+    }
+
     /**
      * One step [down] (or up) from [from], a channel of [at] (its match, unless the list says which row): to the next
      * match's first channel when [match], else to its match's next channel, or on through the matches when it shows on
@@ -66,20 +81,19 @@ private fun <T> List<T>.next(i: Int, down: Boolean, wrap: Boolean): T? {
 }
 
 /**
- * Live now at [nowSec] from [guide] (with [until], every match of the day airing before then), off the main thread; null
- * when the guide was swapped (and the old file closed) mid-read after a download. The one way launch, the player and the
- * channel list work it out.
+ * Live now at [nowSec] from [guide], off the main thread; null when the guide was swapped (and the old file closed)
+ * mid-read after a download. The one way launch, the player and the channel list work it out.
  */
-suspend fun Feed.liveNow(guide: GuideDb?, scores: Map<String, MatchState>, nowSec: Long = System.currentTimeMillis() / 1000, until: Long? = null): LiveNow? =
+suspend fun Feed.liveNow(guide: GuideDb?, scores: Map<String, MatchState>, nowSec: Long = System.currentTimeMillis() / 1000): LiveNow? =
+    read(guide, scores, nowSec) { it.airingMatches(nowSec) }
+
+/** The channel list's Today: every match airing from [nowSec] until [until], as [liveNow] lists them. */
+suspend fun Feed.todayMatches(guide: GuideDb?, scores: Map<String, MatchState>, nowSec: Long, until: Long): List<LiveEntry>? =
+    read(guide, scores, nowSec) { it.dayMatches(nowSec, until) }?.matches
+
+private suspend fun Feed.read(guide: GuideDb?, scores: Map<String, MatchState>, nowSec: Long, airing: (GuideDb) -> List<Airing>): LiveNow? =
     withContext(Dispatchers.IO) {
-        runCatching {
-            val airing = when {
-                guide == null -> emptyList()
-                until == null -> guide.airingMatches(nowSec)
-                else -> guide.dayMatches(nowSec, until)
-            }
-            liveNow(airing, guide?.crests.orEmpty(), nowSec, scores)
-        }.getOrNull()
+        runCatching { liveNow(guide?.let(airing).orEmpty(), guide?.crests.orEmpty(), nowSec, scores) }.getOrNull()
     }
 
 /**
