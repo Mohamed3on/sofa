@@ -15,9 +15,8 @@ import { jsonFile, writeAtomic } from './fs.js'
 import { pool, ROW_CAP } from './library.js'
 import { decorate, fromDetails, type Known, type LibTitle } from './titles.js'
 import { episodeTitle, parseTitleId, tmdbEpisodes, tmdbTitle, type Kind, type TmdbEpisode } from './tmdb.js'
-import { accessToken, revoked, status, traktHeaders } from './trakt.js'
+import { accessToken, revoked, status, traktRead, TraktRefused } from './trakt.js'
 
-const API = 'https://api.trakt.tv'
 export const HISTORY_FILE = fileURLToPath(new URL('../.cache/history.json', import.meta.url))
 
 /** What the box keeps of the owner's history: title ids (KTD10). */
@@ -67,24 +66,9 @@ const film = (m?: Ids) => (m?.ids?.tmdb ? `movie:${m.ids.tmdb}` : null)
 const show = (s?: Ids) => (s?.ids?.tmdb ? `tv:${s.ids.tmdb}` : null)
 const known = (x: string | null): x is string => !!x
 
-class Refused extends Error {}
-
 async function readTrakt(access: string, prev: Kept | null, full: boolean): Promise<TraktPart> {
-  const page = async (path: string) => {
-    const r = await fetch(API + path, { headers: traktHeaders(access), signal: AbortSignal.timeout(20_000) })
-    if (r.status === 401) throw new Refused()
-    if (!r.ok) throw new Error(`Trakt ${r.status} on ${path}`)
-    return { body: await r.json(), pages: Number(r.headers.get('x-pagination-page-count') ?? 1) }
-  }
-  // Every page: Trakt answers lists 100 at a time (250 at most), so the first page alone held 100 of 756 watched films.
-  const get = async <T>(path: string): Promise<T> => {
-    const sep = path.includes('?') ? '&' : '?'
-    const first = await page(path.includes('limit=') ? path : `${path}${sep}limit=250`)
-    if (!Array.isArray(first.body) || first.pages <= 1) return first.body as T
-    const rest = []
-    for (let p = 2; p <= first.pages; p++) rest.push(...(await page(`${path}${sep}page=${p}${path.includes('limit=') ? '' : '&limit=250'}`)).body)
-    return [...first.body, ...rest] as T
-  }
+  // Every page: the first page alone held 100 of 756 watched films.
+  const get = <T>(path: string) => traktRead<T>(path, access)
   const acts = (await get<{ all?: string }>('/sync/last_activities')).all
   if (!full && prev?.trakt === 'on' && acts && prev.acts === acts && prev.rated && prev.filmAt) return { ...traktOf(prev), trakt: 'on' }
   const [movies, shows, hidden, watchlist, ratings] = await Promise.all([
@@ -127,8 +111,8 @@ async function traktPart(prev: Kept | null, full: boolean): Promise<TraktPart> {
   try {
     return await readTrakt(access, prev, full)
   } catch (e) {
-    if (e instanceof Refused) revoked()
-    return { ...traktOf(prev), trakt: e instanceof Refused ? 'reconnect' : 'error' }
+    if (e instanceof TraktRefused) revoked()
+    return { ...traktOf(prev), trakt: e instanceof TraktRefused ? 'reconnect' : 'error' }
   }
 }
 

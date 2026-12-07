@@ -35,7 +35,7 @@ import { iptvCopies, markInfringing, titleCopies } from '../lib/copies.js'
 import { curatedGuide, saneFps } from '../lib/curation.js'
 import { configFromEnv } from '../lib/provider.js'
 import { lineup, providerSources } from '../lib/lineup.js'
-import { currentHistory, editHistory, historyAnswer, loadHistory, watchedOf, watchlistOf } from '../lib/history.js'
+import { currentHistory, historyAnswer, loadHistory, watchedOf, watchlistOf } from '../lib/history.js'
 import { currentLibrary, knownTitles } from '../lib/library.js'
 import { recordBitrate, recordReading, type Meta } from '../lib/quality.js'
 import { eventsFile } from '../lib/flaky.js'
@@ -44,10 +44,11 @@ import { movieInfo, saveMeasuredFilm, showEpisodes, showList, titleIds as mapTit
 import { subtitleFile, subtitlesFor } from '../lib/subtitles.js'
 import { personTitles, searchTitles, titleDetails } from '../lib/browse.js'
 import { watchStore } from '../lib/ratings.js'
-import { episodeTitle, parseTitleId, tmdbEpisodes, tmdbFacts, tmdbGet, tmdbTitle } from '../lib/tmdb.js'
+import { parseTitleId, tmdbFacts, tmdbGet } from '../lib/tmdb.js'
 import * as trakt from '../lib/trakt.js'
 import { blurayMovies, filmTitleOf, searchVod, vodChannels } from '../lib/vod.js'
-import { logged, noteMark, pendingLogs, type Done } from '../lib/letterboxd-log.js'
+import { logged, pendingLogs, type Done } from '../lib/letterboxd-log.js'
+import { watch } from '../lib/watch-marks.js'
 
 export async function channels() {
   const cfg = configFromEnv()
@@ -336,15 +337,8 @@ export async function traktSignIn(req: Request) {
 export async function watchlist(req: Request) {
   const r = (await req.json().catch(() => null)) as { title?: unknown; on?: unknown } | null
   if (!r || typeof r.title !== 'string' || !/^(?:movie|tv):\d+$/.test(r.title) || typeof r.on !== 'boolean') return new Response('Bad title', { status: 400 })
-  const title = r.title
-  const result = await trakt.setWatchlist(title, r.on)
-  if (result !== 'ok') return traktRefused(result)
-  // Its runtime too, so the row (shortest first) places it at once.
-  const runtime = r.on ? (await tmdbTitle(title.startsWith('tv:') ? 'tv' : 'movie', title.split(':')[1]))?.runtime : 0
-  const h = await editHistory({ title, on: r.on, ...(runtime && { runtime }) })
-  // Off the Letterboxd watchlist too, by the owner's browser (lib/letterboxd-log.ts); the row leaves it out meanwhile.
-  if (!r.on && h?.lbw?.includes(title)) await noteMark(title, { watchlist: false })
-  return new Response(null, { status: 204 })
+  const result = await watch.watchlist(r.title, r.on)
+  return result === 'ok' ? new Response(null, { status: 204 }) : traktRefused(result)
 }
 
 // POST /api/app/mark?t=TOKEN — { title: movie:N | tv:N | tv:N:sS | tv:N:sSeE, watched?: boolean, rating?: 1–10 | null }:
@@ -358,28 +352,19 @@ export async function mark(req: Request) {
     || (watched === undefined && rating === undefined) || (m[3] && !m[4] && rating !== undefined) || (!m[3] && m[1] === 'tv' && watched === false)) {
     return new Response('Bad mark', { status: 400 })
   }
-  const title = m[0]
-  // A season or show covers its aired episodes (specials only when the season is asked for).
-  const show = m[1] === 'tv' && !m[4] && watched !== undefined ? await tmdbTitle('tv', m[2]) : null
-  const covered = show ? (await tmdbEpisodes(m[2], show.seasons)).filter((e) => (m[3] ? e.season === +m[3] : e.season > 0)).map((e) => episodeTitle(`tv:${m[2]}`, e.season, e.episode)) : [title]
-  const result = await trakt.mark(title, { watched: watched as boolean | undefined, rating: rating as number | null | undefined }, m[3] ? [] : show?.seasons)
-  if (result !== 'ok') return traktRefused(result)
-  await editHistory({ title, covered, watched: watched as boolean | undefined, rating: rating as number | null | undefined })
-  await noteMark(title, { watched: watched as boolean | undefined, rating: rating as number | null | undefined })
-  return new Response(null, { status: 204 })
+  const result = await watch.mark(m[0], { watched: watched as boolean | undefined, rating: rating as number | null | undefined })
+  return result === 'ok' ? new Response(null, { status: 204 }) : traktRefused(result)
 }
 
 // POST /api/app/trakt-history?t=TOKEN — { title: movie:N | tv:N:sNeM, at: epoch ms } a play the stick finished: 204 once
-// Trakt has it (a duplicate too), 503 while Trakt isn't signed in and 502 when it fails, so the stick keeps it for later.
+// Trakt and the kept history have it (a duplicate too), 503 while Trakt isn't signed in and 502 when it fails, so the stick keeps it for later.
 export async function traktHistory(req: Request) {
   const r = (await req.json().catch(() => null)) as { title?: unknown; at?: unknown } | null
   if (!r || typeof r.title !== 'string' || !COPY_TITLE.test(r.title) || !Number.isSafeInteger(r.at) || (r.at as number) < 1.5e12 || (r.at as number) > Date.now() + 864e5) {
     return new Response('Bad play', { status: 400 })
   }
-  const result = await trakt.logPlay(r.title, r.at as number)
-  if (result === 'ok') await noteMark(r.title, { watched: true, at: r.at as number })
-  if (result === 'ok') return new Response(null, { status: 204 })
-  return traktRefused(result)
+  const result = await watch.played(r.title, r.at as number)
+  return result === 'ok' ? new Response(null, { status: 204 }) : traktRefused(result)
 }
 
 // GET /api/letterboxd/logs?t=TOKEN — the films waiting to be logged on Letterboxd, oldest first, and whose account they're

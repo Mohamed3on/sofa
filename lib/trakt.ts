@@ -28,6 +28,25 @@ export const traktHeaders = (access?: string): Record<string, string> => ({
 const post = (path: string, body: unknown, access?: string) =>
   fetch(API + path, { method: 'POST', headers: traktHeaders(access), body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) })
 
+/** Trakt answered 401: the sign-in no longer works. */
+export class TraktRefused extends Error {}
+
+/** A signed-in GET of [path], every page of a list (Trakt answers 100 at a time unless asked for up to 250). */
+export async function traktRead<T>(path: string, access: string): Promise<T> {
+  const page = async (p: string) => {
+    const r = await fetch(API + p, { headers: traktHeaders(access), signal: AbortSignal.timeout(20_000) })
+    if (r.status === 401) throw new TraktRefused()
+    if (!r.ok) throw new Error(`Trakt ${r.status} on ${p}`)
+    return { body: await r.json(), pages: Number(r.headers.get('x-pagination-page-count') ?? 1) }
+  }
+  const sep = path.includes('?') ? '&' : '?'
+  const first = await page(path.includes('limit=') ? path : `${path}${sep}limit=250`)
+  if (!Array.isArray(first.body) || first.pages <= 1) return first.body as T
+  const rest = []
+  for (let p = 2; p <= first.pages; p++) rest.push(...(await page(`${path}${sep}page=${p}${path.includes('limit=') ? '' : '&limit=250'}`)).body)
+  return [...first.body, ...rest] as T
+}
+
 /** When [t] is refreshed: a quarter of its lifetime before it expires (6 h for a 24 h token). */
 export const refreshAt = (t: Token) => t.expires - (t.expires - t.at) / 4
 
