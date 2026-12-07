@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { writeAtomic } from './fs.js'
 import { getJson, HttpError } from './http.js'
-import { espnTeam, teamListsLoading } from './football.js'
+import type { Football } from './football.js'
 import { fixtureTeams, teamNameKey } from './match.js'
 
 const FOUND_MS = 30 * 864e5
@@ -44,15 +44,12 @@ function load(): Kept {
   return kept
 }
 
-/** [team]'s crest as kept (a due one keeps showing while it's asked again), queueing a lookup when there is none yet or it is due; a match [onNow] goes to the front. */
-export function crestOf(team: string, onNow = false): string | null {
+/** A team ESPN doesn't list: its crest as kept (a due one keeps showing while it's asked again), queueing a lookup when there is none yet or it is due; a match [onNow] goes to the front. */
+function crestOf(team: string, onNow = false): string | null {
   const key = teamNameKey(team)
   if (!key) return null
-  const listed = espnTeam(team)
-  if (listed) return listed[0]
   const k = load()[key]
-  // While ESPN's lists are still loading, wait for them rather than spend TheSportsDB's slow calls on teams they have.
-  if ((!k || Date.now() - k.at > (k.url ? FOUND_MS : NONE_MS)) && !teamListsLoading()) enqueue(key, onNow)
+  if (!k || Date.now() - k.at > (k.url ? FOUND_MS : NONE_MS)) enqueue(key, onNow)
   return k?.url ?? null
 }
 
@@ -63,12 +60,12 @@ export interface TitleMatch { home: string | null; away: string | null; homeKey:
  * A match title's teams, home first: an ESPN team by its crest, key and short name ("Man Utd"), another by its crest
  * as kept and the name the title gives it. Null when neither has a crest. A match [onNow] is looked up before later ones.
  */
-export function titleMatch(title: string, onNow = false): TitleMatch | null {
+export function titleMatch(title: string, onNow: boolean, football: Pick<Football, 'team'>): TitleMatch | null {
   const teams = fixtureTeams(title)
   if (!teams) return null
   const [h, a] = teams.map((t) => {
-    const e = espnTeam(t)
-    return e ? { crest: e[0], name: e[1], key: e[2] } : { crest: crestOf(t, onNow), name: t, key: teamNameKey(t) }
+    const e = football.team(t)
+    return e ? { crest: e.crest, name: e.short, key: e.key } : { crest: crestOf(t, onNow), name: t, key: teamNameKey(t) }
   })
   return h.crest || a.crest ? { home: h.crest, away: a.crest, homeKey: h.key, awayKey: a.key, homeName: h.name, awayName: a.name } : null
 }

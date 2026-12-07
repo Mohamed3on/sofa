@@ -4,7 +4,7 @@
 // programmes go by the guide's own rules as before.
 import { fileURLToPath } from 'node:url'
 import type { TitleMatch } from './crests.js'
-import { espnTeamKey, espnTeamLeagues, fixturesVersion as keptVersion, type Fixture, type Fixtures } from './football.js'
+import { keptFixturesVersion, type Fixture, type FixtureFacts } from './football.js'
 import { fixtureTeams, LEAGUE_COMP, namedCompetitions, YOUTH } from './match.js'
 import { jevCache } from './jev-cache.js'
 
@@ -53,17 +53,17 @@ const verdicts = jevCache<{ title: string; candidates: Fixture[] }, string>({
 })
 
 /** Bumped whenever the kept fixtures or Jev's answers change, so work cached per guide is redone. */
-export const fixturesVersion = () => keptVersion() + verdicts.version
+export const fixturesVersion = () => keptFixturesVersion() + verdicts.version
 
 /**
- * What a programme titled [title] from [start] to [stop] is, by [fx]; undefined when the fixtures can't tell (an uncovered
+ * What a programme titled [title] from [start] to [stop] is, by [the fixtures]; undefined when the fixtures can't tell (an uncovered
  * competition-day, or a title Jev hasn't been asked about yet), so the guide's own rules decide. [comp] is the competition
  * the title names, if any. Titles the code reads: both teams known means it is their fixture, or no match of ours; one known
  * team with one fixture near means that fixture. Else, when the title names our competition or one of its teams is known,
  * the fixtures near it are Jev's to choose from. A youth game is never ours.
  */
 export function fixtureVerdict(
-  fx: Fixtures, title: string, start: number, stop: number, comp: string | undefined, jev = verdicts.read(), teamKey = espnTeamKey,
+  { fixtures: fx, teamKey }: FixtureFacts, title: string, start: number, stop: number, comp: string | undefined, jev = verdicts.read(),
 ): Verdict | undefined {
   if (YOUTH.test(title)) return { live: false, rerun: false }
   if (!fx.covered(start, comp)) return undefined
@@ -108,7 +108,7 @@ export function fixtureVerdict(
  * is stale while the competition has no fixture from yesterday to tomorrow. A team name ESPN doesn't list never hides a slot.
  */
 export function slotFixture(
-  fx: Fixtures, name: string, now = Date.now() / 1000, teamKey = espnTeamKey, teamLeagues = espnTeamLeagues,
+  { fixtures: fx, teamKey, teamLeagues }: FixtureFacts, name: string, now = Date.now() / 1000,
 ): Fixture | 'stale' | undefined {
   const near = fx.near(now - 2 * DAY_S, now + 2 * DAY_S)
   const nearest = (found: Fixture[]) => found.sort((a, b) => Math.abs(a.kickoff - now) - Math.abs(b.kickoff - now))[0]

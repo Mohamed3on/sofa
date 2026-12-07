@@ -22,7 +22,7 @@ import { applyListings, fetchListings, placeListings, sameMatch, type Placed } f
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { BACKUP_ID, backupConfigFromEnv, configFromEnv, download, guideUrl, languageRank, liveList, type LiveStream, SEPARATOR, streamUrl, type XtreamConfig } from './provider.js'
-import { UFC_VOD_GROUP, vodChannels } from './vod.js'
+import { UFC_VOD_GROUP } from './vod.js'
 
 const cachePath = (name: string) => fileURLToPath(new URL(`../.cache/${name}`, import.meta.url))
 /**
@@ -595,18 +595,15 @@ export async function saveEpgIcons(icons: Map<string, string>): Promise<void> {
 // the next list is fresh.
 const pulling = new Map<string, Promise<Channel[]>>()
 
-/** Fetch + filter provider channels into ordered, quality-sorted buckets. `vod: false`
- *  leaves out the on-demand entries, for the EPG. */
-export async function fetchCuratedChannels(cfg: XtreamConfig, vod = true): Promise<Channel[]> {
+/** Fetch + filter provider channels into ordered, quality-sorted buckets: the live channels (the on-demand ones are lib/vod.ts's). */
+export function fetchCuratedChannels(cfg: XtreamConfig): Promise<Channel[]> {
   const k = `${cfg.host}|${cfg.user}`
   let job = pulling.get(k)
   if (!job) {
     job = pullCuratedChannels(cfg).finally(() => pulling.delete(k))
     pulling.set(k, job)
   }
-  // On-demand UFC PPV replays + the 4K movie library, after the live, EPG-tagged channels (VOD, no tvg-id, no EPG row).
-  const [live, vodList] = await Promise.all([job, vod ? vodChannels(cfg).catch(() => []) : []])
-  return vod ? [...live, ...vodList] : live
+  return job
 }
 
 async function pullCuratedChannels(cfg: XtreamConfig): Promise<Channel[]> {
@@ -1421,7 +1418,7 @@ export const forgetBuiltGuide = () => { built = undefined; guides = undefined; p
 async function buildCuratedGuide(): Promise<{ channels: Channel[]; xml: string }> {
   const cfg = configFromEnv()
   const epgUrls = (process.env.EPG_URLS ?? '').split(',').map((s) => s.trim()).filter(Boolean)
-  const channelsPromise = fetchCuratedChannels(cfg, false) // VOD entries carry no guide
+  const channelsPromise = fetchCuratedChannels(cfg)
   if (!providerGuide || Date.now() - providerGuide.at > providerGuide.ttl) {
     // provider EPG doesn't need the channel list, so its download overlaps curation;
     // a failed download is '', so it gets one more try 30s later, then another build's 15 min on

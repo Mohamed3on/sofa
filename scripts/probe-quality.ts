@@ -57,8 +57,8 @@
 // Usage: bun scripts/probe-quality.ts [concurrency] [refresh|live] [mins=N]  (creds from env/.env.local)
 import { statSync } from 'node:fs'
 import { guideCompetitions } from '../lib/app-feed.js'
-import { EVENT_ONLY, isAbroad, saneFps, type Channel } from '../lib/curation.js'
-import { lineup, providerSources } from '../lib/lineup.js'
+import { EVENT_ONLY, fetchCuratedChannels, isAbroad, saneFps, type Channel } from '../lib/curation.js'
+import { lineup } from '../lib/lineup.js'
 import { configFromEnv, connectionSlots as slotsOf, streamUrl, VPN_HOST } from '../lib/provider.js'
 import { writeAtomic } from '../lib/fs.ts'
 // better() keeps the cache monotonic in refresh mode; the app's readings (/api/app/quality) share these rules.
@@ -91,7 +91,7 @@ const cache = allReadings()
 const probed: Readings = {} // what this run changed, for the box to merge
 
 // Live feeds only (VOD is never probed), provider A's alone; the lineup's 🏆 groups by name and category give the order.
-const { curated: channels, channels: lineupOrder } = await lineup(providerSources(cfg, { vod: false, spares: false, guide: false }))
+const { curated: channels, channels: lineupOrder } = await lineup({ curated: () => fetchCuratedChannels(cfg), upcoming: async () => new Map() }) // the order only: no spares, no guide
 // A feed "matches its marker" when its real height reaches the tier's nominal resolution.
 const nominalH = (q: number) => (q >= 5 ? 2160 : q >= 4 ? 1080 : q >= 3 ? 720 : 0)
 // Probe in playlist order (🏆 groups first), so the channels at the top get checked first; the abroad

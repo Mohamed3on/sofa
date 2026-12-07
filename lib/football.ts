@@ -11,15 +11,42 @@ import { writeAtomic } from './fs.js'
 import { getJson } from './http.js'
 import { ESPN_LEAGUES, LEAGUE_COMP, teamNameKey } from './match.js'
 
+/**
+ * Data kept on disk at [file]: read on first use, fetched again once [maxAgeMs] old (or at once when [stale] says the kept
+ * copy is of another make, served meanwhile). [fetch] gives fresh data, or throws to keep the last and try again in an
+ * hour. [get] answers what is kept, waiting for a fetch when there is nothing yet (a first start) or it is stale.
+ */
+function keptFile<T extends object>(o: { label: string; file: () => string; maxAgeMs: number; empty: T; fetch: () => Promise<T>; stale?: (k: T) => boolean }) {
+  let kept: (T & { at: number }) | null = null
+  let loading: Promise<void> | null = null
+  const refresh = async () => {
+    try {
+      kept = { ...(await o.fetch()), at: Date.now() }
+      await writeAtomic(o.file(), kept)
+    } catch (e) {
+      kept = { ...kept!, at: Date.now() - o.maxAgeMs + 3_600_000 }
+      console.warn(`${o.label}: ${e instanceof Error ? e.message : e}`)
+    }
+  }
+  return async (): Promise<T> => {
+    if (!kept) {
+      try { kept = JSON.parse(readFileSync(o.file(), 'utf8')) } catch { kept = { ...o.empty, at: 0 } }
+      if (o.stale?.(kept!)) kept!.at = 0
+    }
+    if (Date.now() - kept!.at > o.maxAgeMs && !loading && process.env.NODE_ENV !== 'test') loading = refresh().finally(() => (loading = null))
+    if (kept!.at === 0) await loading
+    return kept!
+  }
+}
+
+/** ESPN's crest image [href] at 64 px. */
+const espnCrest = (href: string) => `https://a.espncdn.com/combiner/i?img=${new URL(href).pathname}&w=64&h=64`
+
 const ESPN_MS = 7 * 864e5
-const espnFile = () => process.env.CRESTS_ESPN_FILE ?? fileURLToPath(new URL('../.cache/crests-espn.json', import.meta.url))
 export interface EspnTeam { displayName?: string; shortDisplayName?: string; name?: string; location?: string; logos?: { href?: string }[] }
 
 /** An ESPN team: its small crest, short name ("Man Utd"), the one key every name of it maps to (its full name's), and every league of ours it plays in. */
 export type EspnEntry = [crest: string, short: string, key: string, leagues: string[]]
-/** Team key → its ESPN team, from ESPN's lists ([espnTeams] builds it); loaded from disk on first use, fetched again when a week old. */
-let espn: { at: number; teams: Record<string, EspnEntry>; leagues?: string } | null = null
-let espnLoading: Promise<void> | null = null
 
 /** ESPN's key for a team: its full name's, which its scoreboard rows carry too ([espnKey] of their team). */
 export const espnKey = (t: EspnTeam) => teamNameKey(t.displayName || t.name || t.location || '')
@@ -35,7 +62,7 @@ export function espnTeams(lists: [league: string, teams: EspnTeam[]][]): Record<
     let entry = byTeam.get(key)
     if (entry) {
       if (!entry[3].includes(league)) entry[3].push(league)
-    } else byTeam.set(key, (entry = [`https://a.espncdn.com/combiner/i?img=${new URL(href).pathname}&w=64&h=64`, t.shortDisplayName || t.displayName || '', key, [league]]))
+    } else byTeam.set(key, (entry = [espnCrest(href), t.shortDisplayName || t.displayName || '', key, [league]]))
     for (const n of [t.displayName, t.shortDisplayName, t.name, t.location]) {
       const k = n ? teamNameKey(n) : ''
       if (k && !(k in out)) out[k] = entry
@@ -44,46 +71,29 @@ export function espnTeams(lists: [league: string, teams: EspnTeam[]][]): Record<
   return out
 }
 
-/** The kept lists, read from disk on first use; fetched again when a week old. */
-function lists(): Record<string, EspnEntry> {
-  if (!espn) {
-    try { espn = JSON.parse(readFileSync(espnFile(), 'utf8')) } catch { espn = { at: 0, teams: {} } }
-    // Lists kept before they had names (crests only) are read again now, as on a first start.
-    if (typeof Object.values(espn!.teams)[0] === 'string') espn = { at: 0, teams: {} }
-    // Lists kept from another set of leagues are read again now too, rather than a week later; the kept ones serve meanwhile.
-    if (espn!.leagues !== ESPN_LEAGUES.join() || !Array.isArray(Object.values(espn!.teams)[0]?.[3])) espn!.at = 0
-  }
-  if (Date.now() - espn!.at > ESPN_MS && !espnLoading && process.env.NODE_ENV !== 'test') espnLoading = loadEspn().finally(() => (espnLoading = null))
-  return espn!.teams
-}
-
-async function loadEspn() {
-  const lists: [string, EspnTeam[]][] = []
-  for (const league of ESPN_LEAGUES) {
-    try {
-      const res = await getJson<{ sports?: { leagues?: { teams?: { team: EspnTeam }[] }[] }[] }>(`https://site.api.espn.com/apis/site/v2/sports/soccer/${league}/teams`, { timeoutMs: 10_000, retries: 1 })
-      lists.push([league, (res.sports?.[0]?.leagues?.[0]?.teams ?? []).map((t) => t.team)])
-    } catch (e) {
-      console.warn(`football: ESPN ${league}: ${e instanceof Error ? e.message : e}`)
+/** Team key → its ESPN team ([espnTeams]), from ESPN's lists of every league of ours; read again weekly, and at once when kept from another set of leagues. */
+const espnLists = keptFile<{ teams: Record<string, EspnEntry>; leagues?: string }>({
+  label: 'football: ESPN lists',
+  file: () => process.env.CRESTS_ESPN_FILE ?? fileURLToPath(new URL('../.cache/crests-espn.json', import.meta.url)),
+  maxAgeMs: ESPN_MS,
+  empty: { teams: {} },
+  stale: (k) => k.leagues !== ESPN_LEAGUES.join() || !Array.isArray(Object.values(k.teams)[0]?.[3]),
+  async fetch() {
+    const lists: [string, EspnTeam[]][] = []
+    for (const league of ESPN_LEAGUES) {
+      try {
+        const res = await getJson<{ sports?: { leagues?: { teams?: { team: EspnTeam }[] }[] }[] }>(`https://site.api.espn.com/apis/site/v2/sports/soccer/${league}/teams`, { timeoutMs: 10_000, retries: 1 })
+        lists.push([league, (res.sports?.[0]?.leagues?.[0]?.teams ?? []).map((t) => t.team)])
+      } catch (e) {
+        console.warn(`football: ESPN ${league}: ${e instanceof Error ? e.message : e}`)
+      }
     }
-  }
-  const teams = espnTeams(lists)
-  console.log(`football: ESPN lists ${lists.length}/${ESPN_LEAGUES.length} leagues, ${Object.keys(teams).length} names`)
-  // A failed run keeps the last lists and tries again in an hour, not a week.
-  if (Object.keys(teams).length < 200) { espn = { at: Date.now() - ESPN_MS + 3_600_000, teams: { ...espn?.teams, ...teams } }; return }
-  espn = { at: Date.now(), teams, leagues: ESPN_LEAGUES.join() }
-  await writeAtomic(espnFile(), espn)
-}
-
-/** ESPN's lists, waiting for them when there are none on disk yet (a first start, a few seconds). */
-async function espnLists() {
-  lists()
-  if (espn!.at === 0) await espnLoading
-  return espn!.teams
-}
-
-/** Whether ESPN's lists are being fetched: a team missing from them may yet be in them. */
-export const teamListsLoading = () => espnLoading !== null
+    const teams = espnTeams(lists)
+    console.log(`football: ESPN lists ${lists.length}/${ESPN_LEAGUES.length} leagues, ${Object.keys(teams).length} names`)
+    if (Object.keys(teams).length < 200) throw new Error(`only ${Object.keys(teams).length} names`)
+    return { teams, leagues: ESPN_LEAGUES.join() }
+  },
+})
 
 // Broadcasters name a national team in their own language ("Spagna - Inghilterra", "Espanha x Inglaterra"), ESPN in
 // English. Intl names every country in every language; England, Scotland, Wales and Northern Ireland are no country to
@@ -135,22 +145,15 @@ export function nationKey(team: string): string | null {
 }
 
 /** ESPN's team for [team] in [teams] (the kept lists): by its own name, else a national team by its name in another language. */
-export function espnTeam(team: string, teams = lists()): EspnEntry | null {
+function espnTeam(team: string, teams: Record<string, EspnEntry>): EspnEntry | null {
   const nation = teams[teamNameKey(team)] ? null : nationKey(team)
   return teams[nation ?? teamNameKey(team)] ?? null
 }
-
-/** ESPN's key for the team named [team] (its fixtures carry the same), null for a team ESPN doesn't list. */
-export const espnTeamKey = (team: string): string | null => espnTeam(team)?.[2] ?? null
-
-/** The leagues of ours (ESPN_LEAGUES) the team named [team] plays in, null for a team ESPN doesn't list. */
-export const espnTeamLeagues = (team: string): string[] | null => espnTeam(team)?.[3] ?? null
 
 
 const SQUADS_MS = 15 * 60_000
 // A browser User-Agent over HTTP/1.1 (Bun's fetch) meets SquadStat's challenge for scraper farms; a plain client name passes.
 const SQUADS_SOURCE = 'https://squadstat.com/api/squad-values'
-const squadsFile = () => process.env.SQUAD_VALUES_FILE ?? fileURLToPath(new URL('../.cache/squad-values.json', import.meta.url))
 
 /**
  * What SquadStat's /form says of a club, which the app shows as badges by its name: [form] "top" or "bottom" when /form
@@ -160,39 +163,29 @@ export interface TeamMark { form?: 'top' | 'bottom'; gap?: number; league?: stri
 interface Squad extends TeamMark { name: string; value: number }
 /** Club and national team names → squad value in € millions; [marks]: clubs' [TeamMark]s by name (none in a file from before them, which is then read again). */
 export interface Squads { clubs: Record<string, number>; nations: Record<string, number>; marks?: Record<string, TeamMark> }
-let kept: (Squads & { at: number }) | null = null
-let loading: Promise<void> | null = null
-
-/** The squad values, waiting for them when there are none on disk yet (a first start); read again when due. */
-async function squadValues(): Promise<Squads> {
-  if (!kept) try { kept = JSON.parse(readFileSync(squadsFile(), 'utf8')) } catch { kept = { at: 0, clubs: {}, nations: {} } }
-  if ((Date.now() - kept!.at > SQUADS_MS || !kept!.marks) && !loading && process.env.NODE_ENV !== 'test') loading = loadSquads().finally(() => (loading = null))
-  if (kept!.at === 0) await loading
-  return kept!
-}
-
-async function loadSquads() {
-  try {
+/** The squad values: read again every 15 minutes, and at once when kept from before the marks. */
+const squadValues = keptFile<Squads>({
+  label: 'squad values',
+  file: () => process.env.SQUAD_VALUES_FILE ?? fileURLToPath(new URL('../.cache/squad-values.json', import.meta.url)),
+  maxAgeMs: SQUADS_MS,
+  empty: { clubs: {}, nations: {}, marks: {} },
+  stale: (k) => !k.marks,
+  async fetch() {
     const { clubs, nations } = await getJson<{ clubs?: Squad[]; nations?: Squad[] }>(SQUADS_SOURCE, { timeoutMs: 30_000, retries: 1, headers: { 'User-Agent': 'sofa' } })
     const byName = (list: Squad[] = []) => Object.fromEntries(list.map((s) => [s.name, Math.round(s.value / 1e6)]))
     const marks = Object.fromEntries((clubs ?? []).filter((c) => c.form || c.gap).map(({ name, form, gap, league }) => [name, { form, gap, league }]))
-    const fresh = { at: Date.now(), clubs: byName(clubs), nations: byName(nations), marks }
+    const fresh = { clubs: byName(clubs), nations: byName(nations), marks }
     if (Object.keys(fresh.clubs).length < 50) throw new Error(`only ${Object.keys(fresh.clubs).length} clubs`)
-    kept = fresh
-    await writeAtomic(squadsFile(), kept)
-  } catch (e) {
-    // Again in an hour.
-    kept = { at: Date.now() - SQUADS_MS + 3_600_000, clubs: kept?.clubs ?? {}, nations: kept?.nations ?? {}, marks: kept?.marks ?? {} }
-    console.warn(`squad values: ${e instanceof Error ? e.message : e}`)
-  }
-}
+    return fresh
+  },
+})
 
 /**
  * Each club's and national team's name → its team key, each key taken by one name. Names ESPN knows as they are claim
  * their keys first, so a loose club match never takes a key from the team it names ("… Barcelona"). A club ESPN doesn't
  * know as named takes the key of its longest run of words ESPN knows, leftmost first, years and numbers dropped
  * ("Olympique Lyon" → lyon, "Real Betis Balompié" → real betis, "RCD Espanyol Barcelona" → espanyol). National teams
- * match by name only ([espnTeamKey] knows them in every language): "Papua New Guinea" is no Guinea.
+ * match by name only (ESPN's lists know them in every language, [nationKey]): "Papua New Guinea" is no Guinea.
  */
 function squadKeys(squads: Squads, teamKey: (name: string) => string | null): Map<string, string> {
   const looseKey = (name: string) => {
@@ -222,8 +215,13 @@ const TOP_FORM = 0.2
 const BOTTOM_FORM = 0.1
 const MAX_BOOST = 0.5
 
+/** What reading which fixture a title or slot names needs. */
+export type FixtureFacts = Pick<Football, 'fixtures' | 'teamKey' | 'teamLeagues'>
+
 /** The football data as of one reading of its sources. */
 export interface Football {
+  /** ESPN's team named [name]: its small crest, short name ("Man Utd") and key; null for a team ESPN doesn't list. */
+  team(name: string): { crest: string; short: string; key: string } | null
   /** ESPN's key for the team named [name] (its fixtures and scores carry the same), null for a team ESPN doesn't list. */
   teamKey(name: string): string | null
   /** The leagues of ours (ESPN_LEAGUES) the team named [name] plays in, null for a team ESPN doesn't list. */
@@ -257,7 +255,8 @@ export function footballOf(teams: Record<string, EspnEntry>, squads: Squads): Om
     const off = [marks[home], marks[away]].reduce((sum, m) => sum + Math.abs(m?.gap ?? 0) * GAP_BOOST + form(m), 0)
     return ((values[home] ?? 0) + (values[away] ?? 0)) * (1 + Math.min(off, MAX_BOOST))
   }
-  return { teamKey, teamLeagues: (name) => espnTeam(name, teams)?.[3] ?? null, values, marks, worth }
+  const team = (name: string) => { const e = espnTeam(name, teams); return e && { crest: e[0], short: e[1], key: e[2] } }
+  return { team, teamKey, teamLeagues: (name) => espnTeam(name, teams)?.[3] ?? null, values, marks, worth }
 }
 
 const NO_FIXTURES: Fixtures = { near: () => [], covered: () => false }
@@ -275,7 +274,7 @@ export function createFootball(
 }
 
 /** The football data from ESPN and SquadStat, waiting for them on a first start. */
-export const football = createFootball(espnLists, squadValues, () => readyFixtures())
+export const football = createFootball(async () => (await espnLists()).teams, squadValues, () => readyFixtures())
 
 // --- Scoreboards: fixtures and live state ---------------------------------------------------------------------------
 // ESPN's keyless scoreboards, by league and ESPN's (US) day, are read once for both: the real fixtures (the ground truth
@@ -286,8 +285,8 @@ export const football = createFootball(espnLists, squadValues, () => readyFixtur
 
 export interface Side { key: string; crest: string | null; name: string }
 export interface Fixture { id: string; comp: string; kickoff: number; home: Side; away: Side }
-/** A match's state for the app: home and away score, ESPN's state (pre, in, post) and the clock it shows. */
-export interface MatchState { hs: number; as: number; state: 'pre' | 'in' | 'post'; clock: string }
+/** A match's score for the app: home and away score, ESPN's state (pre, in, post) and the clock it shows. */
+export interface Score { hs: number; as: number; state: 'pre' | 'in' | 'post'; clock: string }
 
 export interface EspnEvent {
   id: string
@@ -349,20 +348,24 @@ function keptFixtureDays(): KeptFixtures {
 }
 
 /** Bumped whenever the kept fixtures change, so work cached per guide is redone. */
-export const fixturesVersion = () => fixturesChanged
+export const keptFixturesVersion = () => fixturesChanged
 
 const side = (t: EspnTeam & { logo?: string }): Side => ({
   key: espnKey(t),
-  crest: t.logo ? `https://a.espncdn.com/combiner/i?img=${new URL(t.logo).pathname}&w=64&h=64` : null,
+  crest: t.logo ? espnCrest(t.logo) : null,
   name: t.shortDisplayName || t.displayName || '',
 })
+
+/** An event's home and away competitors. */
+function sidesOf(e: EspnEvent) {
+  const teams = e.competitions?.[0]?.competitors ?? []
+  return { home: teams.find((t) => t.homeAway === 'home'), away: teams.find((t) => t.homeAway === 'away') }
+}
 
 /** A scoreboard's fixtures for [comp]: postponed and called-off ones left out. */
 export function fixturesOf(events: EspnEvent[], comp: string): Fixture[] {
   return events.flatMap((e) => {
-    const teams = e.competitions?.[0]?.competitors ?? []
-    const home = teams.find((t) => t.homeAway === 'home')
-    const away = teams.find((t) => t.homeAway === 'away')
+    const { home, away } = sidesOf(e)
     if (!home || !away || DROPPED.has(e.status?.type?.name ?? '')) return []
     return [{ id: e.id, comp, kickoff: Date.parse(e.date) / 1000, home: side(home.team), away: side(away.team) }]
   })
@@ -443,10 +446,8 @@ const AHEAD_MS = 16 * 3600_000
 const kickoff = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit', hour12: false })
 
 /** An ESPN event as ["homeKey|awayKey", state]; null for one postponed, called off, or not today's. */
-export function matchState(e: EspnEvent, now = Date.now()): [string, MatchState] | null {
-  const teams = e.competitions?.[0]?.competitors ?? []
-  const home = teams.find((t) => t.homeAway === 'home')
-  const away = teams.find((t) => t.homeAway === 'away')
+export function scoreOf(e: EspnEvent, now = Date.now()): [string, Score] | null {
+  const { home, away } = sidesOf(e)
   const at = Date.parse(e.date)
   if (!home || !away || !(at > now - BEFORE_MS && at < now + AHEAD_MS)) return null
   const { type } = e.status
@@ -454,10 +455,10 @@ export function matchState(e: EspnEvent, now = Date.now()): [string, MatchState]
     : type.state === 'in' ? (type.name === 'STATUS_HALFTIME' ? 'HT' : e.status.displayClock || '')
       : type.state === 'post' && type.completed ? (type.shortDetail || 'FT') : ''
   if (!clock) return null
-  return [`${espnKey(home.team)}|${espnKey(away.team)}`, { hs: Number(home.score) || 0, as: Number(away.score) || 0, state: type.state as MatchState['state'], clock }]
+  return [`${espnKey(home.team)}|${espnKey(away.team)}`, { hs: Number(home.score) || 0, as: Number(away.score) || 0, state: type.state as Score['state'], clock }]
 }
 
-let live: { at: number; matches: Record<string, MatchState>; live: boolean } = { at: 0, matches: {}, live: false }
+let live: { at: number; matches: Record<string, Score>; live: boolean } = { at: 0, matches: {}, live: false }
 let liveLoading: Promise<void> | null = null
 
 async function readLive() {
@@ -473,9 +474,9 @@ async function readLive() {
     }
   }
   const now = Date.now()
-  const matches: Record<string, MatchState> = {}
+  const matches: Record<string, Score> = {}
   for (const e of events) {
-    const m = matchState(e, now)
+    const m = scoreOf(e, now)
     if (m) matches[m[0]] = m[1]
   }
   // On while one is in play or past its kick-off; a run that reached no league keeps the last answer.
@@ -485,7 +486,7 @@ async function readLive() {
 }
 
 /** Today's matches by "homeKey|awayKey"; waits for the first scoreboards, then answers at once while newer ones load. */
-export async function liveMatches(): Promise<Record<string, MatchState>> {
+export async function liveMatches(): Promise<Record<string, Score>> {
   if (Date.now() - live.at > (live.live ? LIVE_MS : IDLE_MS) && !liveLoading) liveLoading = readLive().finally(() => (liveLoading = null))
   if (live.at === 0 && liveLoading) await liveLoading
   return live.matches

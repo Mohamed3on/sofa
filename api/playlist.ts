@@ -4,12 +4,12 @@
 // a VPN on (the normal fronts block VPN IPs, and the VPN front blocks everyone else).
 // With a backup provider configured (XTREAM2_*), its feeds follow provider A's as spares.
 import { buildM3U } from '../lib/curation.js'
-import { lineup, providerSources } from '../lib/lineup.js'
+import { lineup, playlistSources } from '../lib/lineup.js'
 import { configFromEnv, guideUrl, VPN_HOST } from '../lib/provider.js'
 
 export default async function handler(req: Request): Promise<Response> {
   const cfg = configFromEnv()
-  const sources = providerSources(cfg)
+  const sources = playlistSources(cfg)
   const backup = sources.backup
   const { channels } = await lineup(sources)
   const proto = req.headers.get('x-forwarded-proto') ?? 'https'

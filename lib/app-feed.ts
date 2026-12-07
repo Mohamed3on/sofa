@@ -5,10 +5,10 @@ import { chanKey, channelPicture, isAbroad, curatedGuide, replayAirings, saneFps
 import { COMPS, couldBeLiveMatch, learnedCompetitions, sharedWords, sideWords } from './match.js'
 import { VPN_HOST, type BackupConfig, type XtreamConfig } from './provider.js'
 import type { TitleMatch } from './crests.js'
-import { fixtureCrests, fixturesVersion, fixtureVerdict, slotFixture, type Fixtures } from './fixtures.js'
+import { fixtureCrests, fixturesVersion, fixtureVerdict, slotFixture } from './fixtures.js'
 import { medianMbps, qualityOf } from './quality.js'
 import { flakyRank } from './flaky.js'
-import { football as footballData, type Football } from './football.js'
+import { football as readFootball, type FixtureFacts, type Football } from './football.js'
 
 export interface AppChannel {
   id: number
@@ -74,7 +74,7 @@ function badges(streamId: number): string[] {
   return out
 }
 
-export function buildAppFeed(cfg: XtreamConfig, channels: Channel[], backup?: BackupConfig, realDebrid?: string, torbox?: string, fx?: Fixtures, football?: Football): AppFeed {
+export function buildAppFeed(cfg: XtreamConfig, channels: Channel[], backup?: BackupConfig, realDebrid?: string, torbox?: string, football?: FixtureFacts): AppFeed {
   const live = channels.filter((c) => !c.vodExt)
   const home = new Map<number, string>()
   for (const c of live) if (!isComp(c.group) && !home.has(c.streamId)) home.set(c.streamId, c.group)
@@ -92,7 +92,7 @@ export function buildAppFeed(cfg: XtreamConfig, channels: Channel[], backup?: Ba
   const slots = new Map<string, { fixture?: true; kickoff?: number; comp?: string }>()
   const slotMatch = (name: string) => {
     if (!slots.has(name)) {
-      const f = fx && slotFixture(fx, name, undefined, football?.teamKey, football?.teamLeagues)
+      const f = football && slotFixture(football, name)
       slots.set(name, f === 'stale' ? {} : f ? { fixture: true, kickoff: f.kickoff, comp: compGroup.get(f.comp)! } : { fixture: true })
     }
     return slots.get(name)!
@@ -171,9 +171,9 @@ const compGroup = new Map(COMPS.map((c) => [c.key, c.group]))
  * Every programme of [xmltv] with the competition key of the live 🏆 match it is (comps, aligned with
  * rows; undefined for anything else), by the rules the 🏆 groups and the app's guide share. Programmes
  * that ended over 2h before [now] are tagged only from their own title (they still tell re-runs apart).
- * With [fx], the real fixtures decide whatever they can (verdicts, aligned with rows).
+ * With [football], the real fixtures decide whatever they can (verdicts, aligned with rows).
  */
-export function guideCompetitions(channels: Channel[], xmltv: string, now = Date.now(), fx?: Fixtures) {
+export function guideCompetitions(channels: Channel[], xmltv: string, now = Date.now(), football?: FixtureFacts) {
   // Name-as-title filler: ours (slots, uncovered channels) and the provider's own 2-hour blocks
   // named for the channel ("IT: DAZN DIRETTA GOL EUROPA LEAGUE" all day), never a programme.
   const filler = new Set(channels.map((c) => `${c.tvgId}\n${c.name.toLowerCase()}`))
@@ -210,7 +210,7 @@ export function guideCompetitions(channels: Channel[], xmltv: string, now = Date
   // fixture from its kick-off, and one naming a fixture at another time is a re-run. What they can't tell (an uncovered
   // day, a title Jev hasn't placed yet) keeps the guide's own rules above.
   const verdicts = rows.map((r, i) =>
-    fx && !r.synthetic && r.stop > cutoff && couldBeLiveMatch(r.title) ? fixtureVerdict(fx, r.title, r.start, r.stop, comps[i] ?? learnedCompetitions(r.title)[0]) : undefined)
+    football && !r.synthetic && r.stop > cutoff && couldBeLiveMatch(r.title) ? fixtureVerdict(football, r.title, r.start, r.stop, comps[i] ?? learnedCompetitions(r.title)[0]) : undefined)
   verdicts.forEach((v, i) => {
     if (!v) return
     comps[i] = v.live ? v.comp : undefined
@@ -221,8 +221,8 @@ export function guideCompetitions(channels: Channel[], xmltv: string, now = Date
 }
 
 /** Each channel's 🏆 competitions from [now] on (tvg-id -> competition key -> soonest start, s), from the guide. */
-export function upcomingCompetitions(channels: Channel[], xmltv: string, now = Date.now(), fx?: Fixtures): Map<string, Map<string, number>> {
-  const { rows, comps } = guideCompetitions(channels, xmltv, now, fx)
+export function upcomingCompetitions(channels: Channel[], xmltv: string, now = Date.now(), football?: FixtureFacts): Map<string, Map<string, number>> {
+  const { rows, comps } = guideCompetitions(channels, xmltv, now, football)
   const out = new Map<string, Map<string, number>>()
   rows.forEach((r, i) => {
     const k = comps[i]
@@ -239,9 +239,9 @@ let upcomingOf: { xml: string; fixtures: number; upcoming: Map<string, Map<strin
 /** [upcomingCompetitions] of the current guide, for withCompetitionGroups; none (groups by name only) if it fails. */
 export async function guideUpcoming(): Promise<Map<string, Map<string, number>>> {
   try {
-    const [{ channels, xml }, fb] = await Promise.all([curatedGuide(), footballData()])
+    const [{ channels, xml }, fb] = await Promise.all([curatedGuide(), readFootball()])
     if (upcomingOf?.xml !== xml || upcomingOf.fixtures !== fixturesVersion()) {
-      upcomingOf = { xml, fixtures: fixturesVersion(), upcoming: upcomingCompetitions(channels, xml, Date.now(), fb.fixtures) }
+      upcomingOf = { xml, fixtures: fixturesVersion(), upcoming: upcomingCompetitions(channels, xml, Date.now(), fb) }
     }
     return upcomingOf.upcoming
   } catch {
@@ -249,12 +249,12 @@ export async function guideUpcoming(): Promise<Map<string, Map<string, number>>>
   }
 }
 
-export function buildAppGuide(channels: Channel[], xmltv: string, now = Date.now(), crests?: (title: string, onNow: boolean) => TitleMatch | null, fx?: Fixtures, football?: Football): Uint8Array {
+export function buildAppGuide(channels: Channel[], xmltv: string, now = Date.now(), crests?: (title: string, onNow: boolean) => TitleMatch | null, football?: Football): Uint8Array {
   const db = new Database(':memory:')
   db.run(`CREATE TABLE programmes (tvg_id TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
     title TEXT NOT NULL, norm TEXT NOT NULL, descr TEXT NOT NULL, synthetic INTEGER NOT NULL, match INTEGER NOT NULL, comp TEXT)`)
   const insert = db.prepare('INSERT INTO programmes VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-  const { rows, replays, comps, cutoff, verdicts } = guideCompetitions(channels, xmltv, now, fx)
+  const { rows, replays, comps, cutoff, verdicts } = guideCompetitions(channels, xmltv, now, football)
   db.run('CREATE TABLE crests (title TEXT PRIMARY KEY, home TEXT, away TEXT, home_key TEXT, away_key TEXT, home_name TEXT, away_name TEXT, worth REAL)')
   const crest = db.prepare('INSERT OR IGNORE INTO crests VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
   const worth = (m: { homeKey?: string | null; awayKey?: string | null }) => football && m.homeKey && m.awayKey ? football.worth(m.homeKey, m.awayKey) : null
@@ -274,8 +274,8 @@ export function buildAppGuide(channels: Channel[], xmltv: string, now = Date.now
     })
   })()
   // An event slot named for a real fixture: its name's crests and team keys, so the app takes it for that match.
-  if (fx) for (const c of channels) {
-    const f = c.isEventSlot && couldBeLiveMatch(c.name) ? slotFixture(fx, c.name, now / 1000) : undefined
+  if (football) for (const c of channels) {
+    const f = c.isEventSlot && couldBeLiveMatch(c.name) ? slotFixture(football, c.name, now / 1000) : undefined
     if (f && f !== 'stale') { const m = fixtureCrests(f); crest.run(c.name, m.home, m.away, m.homeKey, m.awayKey, m.homeName, m.awayName, worth(m)) }
   }
   db.run('CREATE TABLE team_values (key TEXT PRIMARY KEY, value REAL NOT NULL, form TEXT, gap REAL, league TEXT)')

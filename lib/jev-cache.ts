@@ -1,9 +1,11 @@
 // Jev's answers to the questions guide builds meet, kept on disk by key. A build asks nothing and never waits: it takes
 // the answers there are and notes the questions it lacks, which go to Jev together just after it (the build is one
 // synchronous pass, so a timer of 0 fires once it is done), for the next build. One run at a time; a run that fails
-// leaves its questions to be noted again by a later build. The oldest answers go past [keep].
+// leaves its questions to be noted again by a later build. The oldest answers go past [KEEP].
 import { jsonFile } from './fs.js'
 import { askJev, type JevAnswer, type JevQuestion } from './jev.js'
+
+const KEEP = 20_000
 
 export interface JevCache<Q, A> {
   /** The answers as kept, by key. */
@@ -23,7 +25,6 @@ export function jevCache<Q, A>(opts: {
   /** What is kept of an answer; undefined keeps nothing (the question comes back with a later build). */
   answer: (a: JevAnswer) => A | undefined
   batch?: number
-  keep?: number
 }): JevCache<Q, A> {
   const answers = jsonFile<Record<string, A>>(opts.file, () => ({}))
   const unjudged = new Map<string, Q>()
@@ -45,7 +46,7 @@ export function jevCache<Q, A>(opts: {
             if (a !== undefined) all[k] = a
           })
           const keys = Object.keys(all)
-          for (const k of keys.slice(0, Math.max(0, keys.length - (opts.keep ?? 20_000)))) delete all[k] // oldest first
+          for (const k of keys.slice(0, Math.max(0, keys.length - KEEP))) delete all[k] // oldest first
           return all
         })
         version++

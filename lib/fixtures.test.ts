@@ -14,11 +14,11 @@ const fx = (covered = true): Fixtures => ({
   near: (from, to, comp) => all.filter((f) => f.kickoff >= from && f.kickoff <= to && (!comp || f.comp === comp)),
   covered: () => covered,
 })
-// What ESPN's lists and Intl make of the team names (lib/crests.ts espnTeamKey).
+// What ESPN's lists and Intl make of the team names (Football.teamKey, lib/football.ts).
 const KEYS: Record<string, string> = { spagna: 'spain', inghilterra: 'england', francia: 'france', turchia: 'turkiye', spain: 'spain', england: 'england', inter: 'inter milan', como: 'como' }
 const key = (team: string) => KEYS[team.toLowerCase()] ?? null
 const verdict = (title: string, start: string, hours: number, comp?: string, jev: Record<string, string> = {}) =>
-  fixtureVerdict(fx(), title, at(start), at(start) + hours * H, comp, jev, key)
+  fixtureVerdict({ fixtures: fx(), teamKey: key, teamLeagues: () => null }, title, at(start), at(start) + hours * H, comp, jev)
 
 test('a programme airs a fixture live from its kick-off; later airings of it are re-runs', () => {
   expect(verdict('Spagna - Inghilterra', '2026-11-15T19:35:00Z', 3.4)).toMatchObject({ live: true, comp: 'unl', fixture: spainEngland })
@@ -39,7 +39,7 @@ test('a title naming our competition with none of its fixtures on is a re-run; a
 
 test('what the fixtures can\'t tell stays with the guide\'s rules until Jev places it', () => {
   // ESPN not read for that day: no verdict.
-  expect(fixtureVerdict(fx(false), 'Spagna - Inghilterra', at('2026-11-15T19:35:00Z'), at('2026-11-15T23:00:00Z'), undefined, {}, key)).toBeUndefined()
+  expect(fixtureVerdict({ fixtures: fx(false), teamKey: key, teamLeagues: () => null }, 'Spagna - Inghilterra', at('2026-11-15T19:35:00Z'), at('2026-11-15T23:00:00Z'), undefined, {})).toBeUndefined()
   // A whip-around names no teams: Jev's to place, among the fixtures near it.
   const konferenz = 'DAZN ONLY - UEFA Nations League 26/27 : Konferenz ᴸᶦᵛᵉ'
   expect(verdict(konferenz, '2026-11-15T19:15:00Z', 2.5, 'unl')).toBeUndefined()
@@ -54,7 +54,7 @@ test('what the fixtures can\'t tell stays with the guide\'s rules until Jev plac
 test('an event slot\'s name is its fixture when it names two teams that play; last weekend\'s is stale; others say nothing', () => {
   const leagues: Record<string, string[]> = { spain: ['uefa.nations'], england: ['uefa.nations'], 'manchester united': ['eng.1', 'eng.fa'], 'crystal palace': ['eng.1'], ajax: ['ned.1', 'uefa.champions'], psv: ['ned.1'] }
   const KEYS2: Record<string, string> = { ...KEYS, spanien: 'spain', barcelona: 'barcelona', alaves: 'alaves', 'manchester united': 'manchester united', 'crystal palace': 'crystal palace', ajax: 'ajax', psv: 'psv' }
-  const slot = (name: string) => slotFixture(fx(), name, at('2026-11-15T20:30:00Z'), (t) => KEYS2[t.toLowerCase()] ?? null, (t) => leagues[KEYS2[t.toLowerCase()]] ?? null)
+  const slot = (name: string) => slotFixture({ fixtures: fx(), teamKey: (t) => KEYS2[t.toLowerCase()] ?? null, teamLeagues: (t) => leagues[KEYS2[t.toLowerCase()]] ?? null }, name, at('2026-11-15T20:30:00Z'))
   expect(slot('UEFA | 08 - Spain vs England 7:45pm')).toBe(spainEngland)
   expect(slot('Live | Spanien - England | UEFA Nations League | 8K EXCLUSIVE | DE: DAZN PPV 14')).toBe(spainEngland)
   expect(slot('Live Football 09 : Manchester United vs Crystal Palace 12:45 pm')).toBe('stale')
@@ -70,7 +70,7 @@ test('an event slot\'s name is its fixture when it names two teams that play; la
 test('a slot\'s name with unknown teams or no fixture: stale only when no match of ours can be on', () => {
   const leagues: Record<string, string[]> = { france: ['uefa.nations'], lille: ['fra.1', 'uefa.europa.conf'] }
   const KEYS3: Record<string, string> = { ...KEYS, lille: 'lille' }
-  const slot = (name: string, now = '2026-11-15T20:30:00Z') => slotFixture(fx(), name, at(now), (t) => KEYS3[t.toLowerCase()] ?? null, (t) => leagues[KEYS3[t.toLowerCase()]] ?? null)
+  const slot = (name: string, now = '2026-11-15T20:30:00Z') => slotFixture({ fixtures: fx(), teamKey: (t) => KEYS3[t.toLowerCase()] ?? null, teamLeagues: (t) => leagues[KEYS3[t.toLowerCase()]] ?? null }, name, at(now))
   // Antigua's Premier League names ours, but ESPN lists every team of a league we read.
   expect(slot('Live | Potters Tigers FC vs. Green City FC | Antigua Premier League | 8K EXCLUSIVE | DE: DAZN PPV 9')).toBe('stale')
   // Neither team known and no competition of ours named: another league's match, maybe live.

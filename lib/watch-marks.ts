@@ -18,7 +18,8 @@ interface Sources {
   runtime(title: string): Promise<number | undefined>
 }
 
-const tmdb: Sources = {
+/** Trakt itself, and TMDB for a show's episodes and a title's runtime. */
+const real: Sources = {
   trakt,
   async show(id) {
     const show = await tmdbTitle('tv', id)
@@ -30,7 +31,7 @@ const tmdb: Sources = {
 /** A film or one episode, which a finished play is kept as. */
 const ONE = /^(?:movie:\d+|tv:\d+:s\d+e\d+)$/
 
-export function watchMarks(src: Sources = tmdb) {
+export function watchMarks(src: Sources = real) {
   return {
     /**
      * [title] (trakt.MARKABLE) marked watched or not, rated 1–10 or its rating cleared. A season or show covers its aired

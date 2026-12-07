@@ -52,15 +52,15 @@ import { watch } from '../lib/watch-marks.js'
 
 export async function channels() {
   const cfg = configFromEnv()
-  const sources = providerSources(cfg, { vod: false })
+  const sources = providerSources(cfg)
   const [{ channels }, fb] = await Promise.all([lineup(sources), football()])
-  const feed = buildAppFeed(cfg, channels, sources.backup, process.env.REAL_DEBRID_TOKEN, process.env.TORBOX_TOKEN, fb.fixtures, fb)
+  const feed = buildAppFeed(cfg, channels, sources.backup, process.env.REAL_DEBRID_TOKEN, process.env.TORBOX_TOKEN, fb)
   return feed
 }
 
 export async function guide() {
   const [{ channels, xml }, fb] = await Promise.all([curatedGuide(), football()])
-  const body = buildAppGuide(channels, xml, Date.now(), titleMatch, fb.fixtures, fb)
+  const body = buildAppGuide(channels, xml, Date.now(), (title, onNow) => titleMatch(title, onNow, fb), fb)
   return new Response(body, { headers: { 'Content-Type': 'application/gzip' } })
 }
 
