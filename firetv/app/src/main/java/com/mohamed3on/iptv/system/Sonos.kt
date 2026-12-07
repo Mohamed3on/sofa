@@ -1,0 +1,75 @@
+package com.mohamed3on.iptv.system
+
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.SocketTimeoutException
+import java.net.URL
+
+/**
+ * Unmutes a Sonos soundbar over the network. A Beam muted for a while can leave HDMI-CEC keys unanswered for ~20 s,
+ * while its own UPnP control answers at once (and it then tells the TV over CEC itself). Alexa's mute is the player's
+ * RenderingControl mute, so SetMute 0 clears it.
+ */
+object Sonos {
+    // Home-theatre players (Beam, Arc, Ray, Playbar) carry this service; other speakers in the house are left alone.
+    private const val HT = "urn:schemas-upnp-org:service:HTControl:1"
+    private var bars: List<String>? = null
+
+    /** True if a soundbar took the unmute. Blocking: call off the main thread. */
+    fun unmute(): Boolean {
+        bars?.let { if (it.isNotEmpty() && it.all(::setUnmuted)) return true }
+        bars = discover()
+        return bars!!.isNotEmpty() && bars!!.all(::setUnmuted)
+    }
+
+    private fun discover(): List<String> = runCatching {
+        DatagramSocket().use { socket ->
+            val search = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\n" +
+                "ST: urn:schemas-upnp-org:device:ZonePlayer:1\r\n\r\n"
+            val bytes = search.toByteArray()
+            socket.send(DatagramPacket(bytes, bytes.size, InetAddress.getByName("239.255.255.250"), 1900))
+            socket.soTimeout = 1500
+            val hosts = mutableSetOf<String>()
+            val buf = ByteArray(2048)
+            try {
+                while (true) {
+                    val reply = DatagramPacket(buf, buf.size)
+                    socket.receive(reply)
+                    hosts += reply.address.hostAddress ?: continue
+                }
+            } catch (_: SocketTimeoutException) {}
+            hosts.filter { HT in http(it, "/xml/device_description.xml") }
+        }
+    }.getOrDefault(emptyList())
+
+    private fun setUnmuted(host: String) = runCatching {
+        http(host, "/MediaRenderer/RenderingControl/Control", "SetMute",
+            "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredMute>0</DesiredMute>")
+        true
+    }.getOrDefault(false)
+
+    private fun http(host: String, path: String, action: String? = null, args: String = ""): String {
+        val c = URL("http://$host:1400$path").openConnection() as HttpURLConnection
+        c.connectTimeout = 1500
+        c.readTimeout = 1500
+        if (action != null) {
+            c.requestMethod = "POST"
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"")
+            c.setRequestProperty("SOAPACTION", "\"urn:schemas-upnp-org:service:RenderingControl:1#$action\"")
+            c.outputStream.use {
+                it.write(("<?xml version=\"1.0\"?><s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" " +
+                    "s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body><u:$action " +
+                    "xmlns:u=\"urn:schemas-upnp-org:service:RenderingControl:1\">$args</u:$action></s:Body></s:Envelope>").toByteArray())
+            }
+        }
+        try {
+            if (c.responseCode != 200) error("HTTP ${c.responseCode}")
+            return c.inputStream.bufferedReader().readText()
+        } finally {
+            c.disconnect()
+        }
+    }
+}

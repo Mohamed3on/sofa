@@ -14,11 +14,12 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import kotlin.concurrent.thread
 
 /**
  * Volume up on a soundbar muted from elsewhere (Alexa on a Sonos) only steps its volume over HDMI-CEC and leaves it
  * muted. The TV takes the volume keys itself, so what an app sees is the bar reporting a higher volume while the music
- * stream mirrors its mute: then this unmutes the bar as the remote's Mute does, once the bar has settled. A Beam sent
+ * stream mirrors its mute: then this unmutes the bar (a Sonos over the network, else as the remote's Mute does), once the bar has settled. A Beam sent
  * Mute right behind the volume step unmutes, then mutes again as it finishes the step (CEC 7A:14 then 7A:94).
  * It runs in its own small process from boot, so it works over SmartTube and the launcher too, not only over Sofa.
  * Every volume or mute change also shows the [VolumeHud].
@@ -30,10 +31,18 @@ class Unmute : Service() {
     // When the last Mute went out. A Beam idle for hours takes ~5 s to answer it, and a second Mute sent in that time
     // (more presses while it still reads muted) undoes the first, so the bar gets one Mute per wait.
     private var sentAt = -WAIT
+    // A Sonos bar is unmuted over the network first: a Beam muted for a while can leave CEC keys unanswered for ~20 s.
+    // Only without one does the CEC Mute go out (a late CEC Mute on top of the network unmute would mute it again).
     private val toggle = Runnable {
         if (!audio.isStreamMute(AudioManager.STREAM_MUSIC)) return@Runnable
-        audio.adjustSuggestedStreamVolume(AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI)
         sentAt = SystemClock.uptimeMillis()
+        thread {
+            if (Sonos.unmute()) return@thread
+            main.post {
+                if (audio.isStreamMute(AudioManager.STREAM_MUSIC))
+                    audio.adjustSuggestedStreamVolume(AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI)
+            }
+        }
     }
     // The bar's last reported volume (0 if muted now): muting sends a broadcast whose own previous value is lower, so that reads as a rise.
     private var heard = 0
