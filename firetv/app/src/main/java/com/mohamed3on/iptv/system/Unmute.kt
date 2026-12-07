@@ -13,6 +13,7 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlin.concurrent.thread
 
@@ -37,7 +38,9 @@ class Unmute : Service() {
         if (!audio.isStreamMute(AudioManager.STREAM_MUSIC)) return@Runnable
         sentAt = SystemClock.uptimeMillis()
         thread {
-            if (Sonos.unmute()) return@thread
+            val sonos = Sonos.unmute()
+            Log.i("Unmute", if (sonos) "unmuted the Sonos over the network" else "no Sonos answered: CEC Mute")
+            if (sonos) return@thread
             main.post {
                 if (audio.isStreamMute(AudioManager.STREAM_MUSIC))
                     audio.adjustSuggestedStreamVolume(AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.USE_DEFAULT_STREAM_TYPE, AudioManager.FLAG_SHOW_UI)
