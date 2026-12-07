@@ -55,10 +55,12 @@ export const YOUTH = /youth league|\bU-?(?:17|19|21|23)\b|primavera|juvenil/i
 // --- State -------------------------------------------------------------------
 // A programme that is a live match: a "live" tag or a fixture ("X v Y", "X - Y", "X vs Y", Arabic "X × Y").
 const LIVE = /\blive\b|ᴸᶦᵛᵉ|\ben directo\b|\ben vivo\b|\bdiretta\b|\ben direct\b|مباشر|прямая трансляция/i
-/** A title that reads as a fixture: two sides round a "v", "vs", "x", "×", "@" or a dash. */
-export const FIXTURE = /\S\s+(?:v|vs\.?|x|×|-|–|—|@)\s+\S|\S×\S/i
-/** Two sides round a "v", "vs", "x", "×" or "@": a fixture for sure, where a dash may part anything ("Futebol - Liga Francesa"). */
-export const VERSUS = /\S\s+(?:v|vs\.?|x|×|@)\s+\S|\S×\S/i
+/** What parts two sides for sure: "v", "vs", "x", "×" or "@" (a dash may part anything, "Futebol - Liga Francesa"). */
+const VS = String.raw`v|vs\.?|x|×|@`
+/** A title that reads as a fixture: two sides round a [VS] or a dash. */
+export const FIXTURE = new RegExp(String.raw`\S\s+(?:${VS}|-|–|—)\s+\S|\S×\S`, 'i')
+/** Two sides round a [VS]: a fixture for sure. */
+export const VERSUS = new RegExp(String.raw`\S\s+(?:${VS})\s+\S|\S×\S`, 'i')
 // "Next | Deportivo vs. Osasuna | … 20:00 (GMT)": an event channel announcing a match, not airing it.
 const ANNOUNCED = /^\s*next\b/i
 // Words that only follow a played match.
@@ -97,7 +99,8 @@ export const learnedCompetitions = (title: string, now = new Date()): string[] =
 // --- Sides ---------------------------------------------------------------------
 const SUPERSCRIPT = /[ᴬ-ᶿ⁰-₟²³¹]+/g
 const LIVE_PREFIX = /^live\b\s*[:-]?\s*/i
-const SPLIT_VERSUS = /\s(?:v|vs\.?|x|@)\s|\s*×\s*/i
+/** Where a [VS] parts a title's two sides. */
+const SPLIT_VERSUS = new RegExp(String.raw`\s(?:${VS})\s|\s*×\s*`, 'i')
 const SPLIT_DASH = /\s+(?:--|[-–—])\s+/
 /** A part of a title that names no team ("LaLiga", "Week 10", "PL"). */
 const NOT_TEAM_PART = /^(?:live|bl|pl|epl|ucl|uel|uecl|premier league.*|serie a.*|bundesliga.*|ligue 1.*|fa cup.*|efl cup.*|copa .*|coppa .*|dfb.pokal.*|\d{2,4}|\d{2,4}\/\d{2,4}.*|\d{1,2}\.\d{1,2}\.\d{2,4}|.*\b(?:league|liga|la ?liga|week|matchday|jornada|giornata|round|spieltag|season|sezon|saison|temporada|stagione|mecz)\b.*)$/i
@@ -107,14 +110,14 @@ const COMP_SUFFIX = /\s+(?:serie a|bundesliga|premier league|la ?liga|ligue 1)$/
 const COMP_PREFIX = /^(?:serie a|fa cup|premier league|pl|la ?liga|bundesliga|ligue 1|ucl|uel)\s+/i
 /** Club-form words dropped from a key: "Getafe CF" and "Getafe" are one team; "1. FC Union Berlin" and "Union Berlin" too. */
 const CLUB_WORDS = new Set(['fc', 'cf', 'sc', 'ac', 'afc', 'ssc', 'cd', 'ud', 'sd', 'rc', 'ogc', 'sco', 'sv', 'vfb', 'vfl', 'tsg', 'bc', 'ss', 'us', 'as', 'calcio', 'club', 'de', 'futbol', '1'])
-/** Short or foreign names TheSportsDB doesn't know, as the name it does. */
+/** Short or foreign names, as the full name the team lists use. */
 const ALIASES: Record<string, string> = {
   'man united': 'manchester united', 'man utd': 'manchester united', 'manchester utd': 'manchester united', 'man city': 'manchester city',
   spurs: 'tottenham hotspur', tottenham: 'tottenham hotspur', wolves: 'wolverhampton wanderers', 'nottm forest': 'nottingham forest',
   newcastle: 'newcastle united', 'west ham': 'west ham united', brighton: 'brighton and hove albion', leeds: 'leeds united',
   'c palace': 'crystal palace', 'sheff wed': 'sheffield wednesday', 'sheffield wed': 'sheffield wednesday', 'sheff utd': 'sheffield united',
   inter: 'inter milan', internazionale: 'inter milan', milan: 'ac milan', barcellona: 'barcelona', nizza: 'nice', 'paris saint germain': 'paris sg', psg: 'paris sg',
-  bayern: 'bayern munich', 'bayern munchen': 'bayern munich', 'bayern monaco': 'bayern munich', atletico: 'atletico madrid', 'atl madrid': 'atletico madrid',
+  bayern: 'bayern munich', 'bayern munchen': 'bayern munich', 'bayern monaco': 'bayern munich', atletico: 'atletico madrid', 'atl madrid': 'atletico madrid', 'at madrid': 'atletico madrid',
   gladbach: 'borussia monchengladbach', monchengladbach: 'borussia monchengladbach', dortmund: 'borussia dortmund', 'bayer 04 leverkusen': 'bayer leverkusen',
   '1899 hoffenheim': 'hoffenheim', koln: 'cologne', hamburger: 'hamburg', athletic: 'athletic bilbao', celta: 'celta vigo', villareal: 'villarreal', havre: 'le havre', sporting: 'sporting cp', cray: 'cray wanderers',
 }
@@ -164,10 +167,10 @@ function writtenSides(title: string): { sides: [string, string]; reversed: boole
 
 // --- Words and same match ------------------------------------------------------
 // Words round a team's name that never tell one team from another: club forms, competition and sport words.
-const NOT_TEAM = new Set(('fc cf ac as sc sv ssc afc cd ud sd rc rcd vfb vfl tsg rb bc club de del la el le the of and real city united ' +
+const NOT_TEAM = new Set([...CLUB_WORDS, ...('rcd rb del la el le the of and real city united ' +
   'athletic atletico sporting borussia inter olympique stade calcio football fussball soccer futbol ' +
   'premier league liga laliga bundesliga serie ligue cup copa coppa pokal champions europa conference uefa efl fa ' +
-  'live match matchday jornada spieltag giornata journee highlights full english tv hd uhd ea sports').split(' '))
+  'live match matchday jornada spieltag giornata journee highlights full english tv hd uhd ea sports').split(' ')])
 
 /** The words of [s] that can name a team, accents gone: "Real Madrid CF" is ["madrid"]. */
 export const teamWords = (s: string): string[] =>
@@ -177,11 +180,15 @@ export const teamWords = (s: string): string[] =>
  *  count where the title names them: every Polish title says "Piłka nożna … mecz:" (football … match). */
 export const sideWords = (title: string): string[] => {
   const sides = fixtureTeams(title)
-  return [...new Set(teamWords(sides ? sides.join(' ') : title.replace(SUPERSCRIPT, '')))]
+  return [...new Set(teamWords(sides ? sides.map(teamNameKey).join(' ') : title.replace(SUPERSCRIPT, '')))]
 }
 
-/** One team's word in another spelling: "atl" for "atletico", "barcelonne" for "barcelona" (the first six letters). */
-export const sameWord = (a: string, b: string) => a.startsWith(b) || b.startsWith(a) || (a.length >= 6 && b.length >= 6 && a.slice(0, 6) === b.slice(0, 6))
+/** One team's word in another spelling: "barcelonne" for "barcelona" (the first six letters), "monchen" for "monchengladbach"
+ *  (a cut word of four letters or more; "man" is no "mansfield", and short forms like "Atl." are expanded first, [teamNameKey]). */
+export const sameWord = (a: string, b: string) => {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a]
+  return short === long || (short.length >= 4 && long.startsWith(short)) || (short.length >= 6 && short.slice(0, 6) === long.slice(0, 6))
+}
 
 /** How many of [a]'s words [b] has, in any spelling ([sameWord]). */
 export const sharedWords = (a: string[], b: string[]) => a.filter((w) => b.some((t) => sameWord(w, t))).length
@@ -192,20 +199,41 @@ export const namesSides = (title: string, sides: [string[], string[]]): [boolean
   return sides.map((side) => sharedWords(side, w) > 0) as [boolean, boolean]
 }
 
-/** The fixture a title names, as its two teams in a fixed order ("arsenal|liverpool"): the home side's last team word
- *  and the away side's first ("Real Madrid v Real Betis" is betis|madrid). A title whose two teams can't be read (another
- *  sport's "F1 Abu Dhabi Grand Prix - 2026 - Main Race", "Futebol - UEFA Champions League (Recorded)") is keyed by the
- *  words either side of its "v" or last dash, so its repeats still read as re-runs; null when it has neither. */
+const OTHER_SCRIPT = /[\p{Script=Arabic}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Hebrew}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
+
+/**
+ * Whether [title] is the match between [sides] (each side's team words), in any spelling: true when it names both,
+ * undefined when the words can't settle it (a fixture naming one side, the other spelled another way, or one in another
+ * script, where no word can match: "بايرن ميونخ × دورتموند"), false otherwise.
+ */
+export function namesMatch(title: string, sides: [string[], string[]]): boolean | undefined {
+  const named = namesSides(title, sides)
+  if (named.every(Boolean)) return true
+  return couldBeLiveMatch(title) && FIXTURE.test(title) && (OTHER_SCRIPT.test(title) || named.some(Boolean)) ? undefined : false
+}
+
+/** Words that name no team alone but tell two apart: Manchester City and United, Inter and AC Milan, Atlético and Real Madrid. */
+const KEY_WORDS = new Set(['city', 'united', 'inter', 'atletico'])
+/** A side as a fixture key holds it: its full name (short names expanded) in [teamWords], less words like "real" that tell no team apart. */
+const sideKey = (side: string) => teamNameKey(side).split(/[^\p{L}]+/u).filter((w) => w.length > 2 && (KEY_WORDS.has(w) || !NOT_TEAM.has(w))).join(' ')
+
+/** The fixture a title names, as its two teams in a fixed order: "arsenal|tottenham hotspur" for "Spurs v Arsenal" and
+ *  "Tottenham Hotspur - FC Arsenal" alike, "arsenal|manchester city" apart from "arsenal|manchester united" (a name told
+ *  short, "Frankfurt" for "Eintracht Frankfurt", keys apart: a re-run missed costs a row, a live match keyed as another
+ *  hides it). A title whose two teams can't be read (an event slot's "Live | Atletico Madrid - Real Betis | LALIGA", another
+ *  sport's "Futebol - UEFA Champions League (Recorded)") is keyed by the names either side of its "v" or last dash, so its
+ *  repeats still read as re-runs; null when it has neither. */
 export function fixtureKey(title: string): string | null {
   const sides = writtenSides(title)?.sides
-  let home = sides && teamWords(sides[0]).at(-1)
-  let away = sides && teamWords(sides[1]).at(0)
+  let home = sides && sideKey(sides[0])
+  let away = sides && sideKey(sides[1])
   if (!home || !away) {
-    const v = title.match(/\s(?:v|vs\.?|x|×|@)\s/i)
+    const v = title.match(SPLIT_VERSUS)
     const at = v ? v.index! : [...title.matchAll(/\s[-–—]\s/g)].at(-1)?.index
     if (at === undefined) return null
-    home = teamWords(title.slice(0, at)).at(-1)
-    away = teamWords(title.slice(at + 1).replace(/^\S+/, '')).at(0)
+    const before = title.slice(0, at), after = title.slice(at).replace(/^\s*\S+/, '')
+    home = sideKey(before.split(/[|:]/).at(-1)!) || teamWords(before).at(-1)
+    away = sideKey(after.split(/[|(.,]/)[0]) || teamWords(after).at(0)
   }
   return home && away ? [home, away].sort().join('|') : null
 }

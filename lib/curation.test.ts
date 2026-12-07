@@ -239,6 +239,7 @@ describe('competition groups', () => {
     expect(rerun([air('a', 'MATCH HIGHLIGHTS Liverpool v Arsenal', 9, 0.5), air('b', 'Liverpool v Arsenal: The Match', 10)])).toEqual([1])
     // Other fixtures of the same clubs are not the same match.
     expect(rerun([air('a', 'Real Madrid v Real Betis', 10), air('b', 'Real Madrid v Real Sociedad', 13)])).toEqual([])
+    expect(rerun([air('a', 'Arsenal v Man City', 10), air('b', 'Arsenal v Man Utd', 13)])).toEqual([])
     // An event channel's hourly blocks are one airing; its "Next |" announcements and previews aren't airings.
     expect(rerun([
       air('ppv', 'Live | Senegal - Argentina | Futsal', 10, 1), air('ppv', 'Live | Senegal - Argentina | Futsal', 11, 1),

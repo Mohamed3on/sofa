@@ -7,7 +7,7 @@
 // the site knows, but not for that match, is taken out.
 import { fileURLToPath } from 'node:url'
 import { chanKey, unxml, type Channel } from './curation.js'
-import { couldBeLiveMatch, FIXTURE, namesSides, teamWords, VERSUS } from './match.js'
+import { couldBeLiveMatch, namesMatch, teamNameKey, teamWords, VERSUS } from './match.js'
 import { jevCache } from './jev-cache.js'
 
 /** [home]: the group(s) of the site's country, whose channels its names map to; [mdy]: month-first dates. */
@@ -111,19 +111,14 @@ export function placeListings(channels: Channel[], listings: { home: string | st
     return listings.map((l) => ({
       title: `${l.home} vs ${l.away}${l.comp ? ` - ${l.comp}` : ''}`,
       start: l.start,
-      sides: [teamWords(l.home), teamWords(l.away)] as [string[], string[]],
+      sides: [teamWords(teamNameKey(l.home)), teamWords(teamNameKey(l.away))] as [string[], string[]],
       ids: new Set(l.channels.flatMap(idsOf)),
       known,
     })).filter((p) => p.ids.size && p.sides[0].length && p.sides[1].length)
   })
 }
 
-const names = (title: string, sides: [string[], string[]]) => namesSides(title, sides).every(Boolean)
-// A fixture ("X v Y", "X - Y", "X × Y") whose teams the words can't settle against [sides]: it names one side
-// (the other spelled another way), or it is in another script, where no word can match.
-const OTHER_SCRIPT = /[\p{Script=Arabic}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Hebrew}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
-const unsettled = (title: string, sides: [string[], string[]]) =>
-  couldBeLiveMatch(title) && FIXTURE.test(title) && (OTHER_SCRIPT.test(title) || namesSides(title, sides).some(Boolean))
+const names = (title: string, sides: [string[], string[]]) => namesMatch(title, sides) === true
 
 /** Whether a guide programme and a listed match airing at the same time are one match: true or false when known, else undefined. */
 export type SameMatch = (programme: string, listed: string) => boolean | undefined
@@ -154,7 +149,8 @@ export function applyListings(
     const shown = out.filter((b) => {
       if (!during(b)) return false
       const t = title(b)
-      return names(t, p.sides) || (unsettled(t, p.sides) && !other(t) && same(t, p.title) === true)
+      const named = namesMatch(t, p.sides)
+      return named || (named === undefined && !other(t) && same(t, p.title) === true)
     })
     if (p.ids.has(id)) {
       if (shown.length) continue
