@@ -24,18 +24,15 @@ data class Crests(
 
 /**
  * A side's badges: [form] 1 in top form, -1 in bottom form, 0 neither (SquadStat's /form lists the top and bottom
- * sides); [gap] the points it is above (or below) where its squad's value puts it in its league, null when not one of
- * the biggest gaps or the match is in another competition than its league or a European cup ([GAP_CUPS]).
+ * sides); [gap] the points it is above (or below) where its squad's value puts it in this match's league, null when
+ * not one of the biggest gaps or the match is in another competition.
  */
 data class TeamMark(val form: Int, val gap: Int?)
 
-/** The European cups a club's league gap shows in too: it says how the club is doing this season, whoever it plays. */
-private val GAP_CUPS = setOf("Champions League", "Europa League")
-
-/** A side's badges in a match of [comp]: its gap only when [league] is that competition ("🏆 Premier League" is "Premier League") or a [GAP_CUPS] cup. */
+/** A side's badges in a match of [comp]: its gap only when [league] is that competition ("🏆 Premier League" is "Premier League"). */
 internal fun teamMark(form: String?, gap: Int?, league: String?, comp: String?): TeamMark? = TeamMark(
     form = when (form) { "top" -> 1; "bottom" -> -1; else -> 0 },
-    gap = gap?.takeIf { val c = comp?.removePrefix("🏆")?.trim(); league != null && (c == league || c in GAP_CUPS) },
+    gap = gap?.takeIf { league != null && comp?.removePrefix("🏆")?.trim() == league },
 ).takeIf { it.form != 0 || it.gap != null }
 
 /** These crests with the worth and badges [state] brings from the box now, when it has them; the guide's copy can be hours old. */
