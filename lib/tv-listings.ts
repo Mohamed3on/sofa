@@ -88,6 +88,9 @@ const sorted = (s: string) =>
     .split(' ').sort().join(' ')
 const siteKeys = (name: string): string[] => {
   if (/\(turkey\)/i.test(name)) return [] // beIN Türkiye, not the Arab beIN
+  // The Arab site lists "beIN SPORTS Xtra 1" beside beIN 1 EN for its big matches, but our Xtra feeds don't air them
+  // (2026-12-08, owner: Barcelona vs Man City, listed on Xtra 1, wasn't on it); their own guide stays.
+  if (/^bein sports xtra\b/i.test(name)) return []
   const s = name.replace(/\(.*?\)/g, '').replace(/:.*$/, '').replace(/\bEN$/, 'english').replace(/\bFR$/, 'france').replace(/ Direct$/i, '').trim()
   return /^m\+/i.test(s) ? [sorted(s.replace(/^m\+\s*/i, 'movistar ')), sorted(s.replace(/^m\+\s*/i, ''))] : [sorted(s)]
 }
