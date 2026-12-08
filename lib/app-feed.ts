@@ -163,7 +163,7 @@ export function guideDescr(title: string, raw: string): string {
  * live scores under "home_key|away_key") and short names; an app before it never reads the table,
  * and one before the keys reads only the first three columns; its worth, the match's [Football.worth], ranks Live now.
  * [values] (team key → squad value, € millions) is the team_values table; an app before it never reads it. [marks] add each club's form and points
- * gap in its league to its row, which the app shows as badges; an app before them reads only the first two columns.
+ * gaps (in its league, and in its Champions League or Europa League league phase) to its row, which the app shows as badges; an app before them reads only the first two columns.
  */
 const compGroup = new Map(COMPS.map((c) => [c.key, c.group]))
 
@@ -257,7 +257,7 @@ export function buildAppGuide(channels: Channel[], xmltv: string, now = Date.now
   const { rows, replays, comps, cutoff, verdicts } = guideCompetitions(channels, xmltv, now, football)
   db.run('CREATE TABLE crests (title TEXT PRIMARY KEY, home TEXT, away TEXT, home_key TEXT, away_key TEXT, home_name TEXT, away_name TEXT, worth REAL)')
   const crest = db.prepare('INSERT OR IGNORE INTO crests VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-  const worth = (m: { homeKey?: string | null; awayKey?: string | null }) => football && m.homeKey && m.awayKey ? football.worth(m.homeKey, m.awayKey) : null
+  const worth = (m: { homeKey?: string | null; awayKey?: string | null }, comp?: string) => football && m.homeKey && m.awayKey ? football.worth(m.homeKey, m.awayKey, comp) : null
   db.transaction(() => {
     rows.forEach((r, i) => {
       if (!(r.stop > cutoff) || r.stop <= r.start) return // gone, or a zero-length entry that never airs
@@ -270,18 +270,18 @@ export function buildAppGuide(channels: Channel[], xmltv: string, now = Date.now
       const v = verdicts[i]
       const fixture = v?.live ? v.fixture : undefined
       const found = comp && match ? (fixture ? fixtureCrests(fixture) : crests?.(r.title, r.start <= now && r.stop > now)) : null
-      if (found) crest.run(r.title, found.home, found.away, found.homeKey, found.awayKey, found.homeName, found.awayName, worth(found))
+      if (found) crest.run(r.title, found.home, found.away, found.homeKey, found.awayKey, found.homeName, found.awayName, worth(found, comp))
     })
   })()
   // An event slot named for a real fixture: its name's crests and team keys, so the app takes it for that match.
   if (football) for (const c of channels) {
     const f = c.isEventSlot && couldBeLiveMatch(c.name) ? slotFixture(football, c.name, now / 1000) : undefined
-    if (f && f !== 'stale') { const m = fixtureCrests(f); crest.run(c.name, m.home, m.away, m.homeKey, m.awayKey, m.homeName, m.awayName, worth(m)) }
+    if (f && f !== 'stale') { const m = fixtureCrests(f); crest.run(c.name, m.home, m.away, m.homeKey, m.awayKey, m.homeName, m.awayName, worth(m, f.comp)) }
   }
-  db.run('CREATE TABLE team_values (key TEXT PRIMARY KEY, value REAL NOT NULL, form TEXT, gap REAL, league TEXT)')
-  const value = db.prepare('INSERT INTO team_values VALUES (?, ?, ?, ?, ?)')
+  db.run('CREATE TABLE team_values (key TEXT PRIMARY KEY, value REAL NOT NULL, form TEXT, gap REAL, league TEXT, cup_gap REAL, cup TEXT)')
+  const value = db.prepare('INSERT INTO team_values VALUES (?, ?, ?, ?, ?, ?, ?)')
   db.transaction(() => {
-    for (const [k, v] of Object.entries(football?.values ?? {})) { const m = football!.marks[k]; value.run(k, v, m?.form ?? null, m?.gap ?? null, m?.league ?? null) }
+    for (const [k, v] of Object.entries(football?.values ?? {})) { const m = football!.marks[k]; value.run(k, v, m?.form ?? null, m?.gap ?? null, m?.league ?? null, m?.cupGap ?? null, m?.cup ?? null) }
   })()
   db.run('CREATE INDEX programmes_channel ON programmes (tvg_id, start)')
   db.run('CREATE INDEX programmes_start ON programmes (start)')

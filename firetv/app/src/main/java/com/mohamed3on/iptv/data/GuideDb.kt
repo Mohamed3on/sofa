@@ -24,21 +24,24 @@ data class Crests(
 
 /**
  * A side's badges: [form] 1 in top form, -1 in bottom form, 0 neither (SquadStat's /form lists the top and bottom
- * sides); [gap] the points it is above (or below) where its squad's value puts it in this match's league, null when
- * not one of the biggest gaps or the match is in another competition.
+ * sides); [gap] the points it is above (or below) where its squad's value puts it in this match's competition (its
+ * league, or its Champions League or Europa League league phase), null when none or the match is in another competition.
  */
 data class TeamMark(val form: Int, val gap: Int?)
 
-/** A side's badges in a match of [comp]: its gap only when [league] is that competition ("🏆 Premier League" is "Premier League"). */
-internal fun teamMark(form: String?, gap: Int?, league: String?, comp: String?): TeamMark? = TeamMark(
-    form = when (form) { "top" -> 1; "bottom" -> -1; else -> 0 },
-    gap = gap?.takeIf { league != null && comp?.removePrefix("🏆")?.trim() == league },
-).takeIf { it.form != 0 || it.gap != null }
+/** [m]'s badges in a match of [comp]: its gap in that competition, its league's or its cup's ("🏆 Premier League" is "Premier League"). */
+internal fun teamMark(m: SideMark, comp: String?): TeamMark? {
+    val c = comp?.removePrefix("🏆")?.trim()
+    return TeamMark(
+        form = when (m.form) { "top" -> 1; "bottom" -> -1; else -> 0 },
+        gap = when { c == null -> null; c == m.league -> m.gap; c == m.cup -> m.cupGap; else -> null }?.toInt(),
+    ).takeIf { it.form != 0 || it.gap != null }
+}
 
 /** These crests with the worth and badges [state] brings from the box now, when it has them; the guide's copy can be hours old. */
 fun Crests.live(state: MatchState?): Crests {
     if (state?.worth == null) return this
-    fun mark(m: SideMark?) = m?.let { teamMark(it.form, it.gap?.toInt(), it.league, comp) }
+    fun mark(m: SideMark?) = m?.let { teamMark(it, comp) }
     return copy(worth = state.worth, homeMark = mark(state.homeMark), awayMark = mark(state.awayMark))
 }
 
@@ -55,10 +58,11 @@ class GuideDb private constructor(private val db: SQLiteDatabase) : Closeable {
         db.rawQuery("SELECT key, value FROM team_values", null).use { c -> buildMap { while (c.moveToNext()) put(c.getString(0), c.getDouble(1)) } }
     }.getOrDefault(emptyMap())
 
-    /** Each marked team's form ("top", "bottom"), points gap and the league it is in, by its key; none in a guide from before them. */
-    private val teamMarks: Map<String, Triple<String?, Int?, String?>> = runCatching {
-        db.rawQuery("SELECT key, form, gap, league FROM team_values WHERE form IS NOT NULL OR gap IS NOT NULL", null).use { c ->
-            buildMap { while (c.moveToNext()) put(c.getString(0), Triple(c.getString(1), if (c.isNull(2)) null else c.getDouble(2).toInt(), c.getString(3))) }
+    /** Each marked team's form ("top", "bottom") and points gaps (in its league and its cup), by its key; none in a guide from before them. */
+    private val teamMarks: Map<String, SideMark> = runCatching {
+        db.rawQuery("SELECT key, form, gap, league, cup_gap, cup FROM team_values WHERE form IS NOT NULL OR gap IS NOT NULL OR cup_gap IS NOT NULL", null).use { c ->
+            fun num(i: Int) = if (c.isNull(i)) null else c.getDouble(i)
+            buildMap { while (c.moveToNext()) put(c.getString(0), SideMark(c.getString(1), num(2), c.getString(3), num(4), c.getString(5))) }
         }
     }.getOrDefault(emptyMap())
 
@@ -87,7 +91,7 @@ class GuideDb private constructor(private val db: SQLiteDatabase) : Closeable {
 
     private fun crests(home: String?, away: String?, homeName: String?, awayName: String?, key: String?, comp: String?, worth: Double?): Crests {
         val keys = key?.split('|').orEmpty()
-        fun mark(team: String?) = teamMarks[team]?.let { (form, gap, league) -> teamMark(form, gap, league, comp) }
+        fun mark(team: String?) = teamMarks[team]?.let { teamMark(it, comp) }
         return Crests(home, away, homeName, awayName, key, comp, worth ?: keys.sumOf { teamValues[it] ?: 0.0 }, mark(keys.getOrNull(0)), mark(keys.getOrNull(1)))
     }
 

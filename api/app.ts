@@ -73,7 +73,7 @@ export async function matches() {
   const [scores, fb] = await Promise.all([liveMatches(), football()])
   return Object.fromEntries(Object.entries(scores).map(([key, m]) => {
     const [home, away] = key.split('|')
-    return [key, { ...m, worth: fb.worth(home, away), homeMark: fb.marks[home], awayMark: fb.marks[away] }]
+    return [key, { ...m, worth: fb.worth(home, away, m.comp), homeMark: fb.marks[home], awayMark: fb.marks[away] }]
   }))
 }
 

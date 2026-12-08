@@ -22,9 +22,12 @@ data class MatchState(
     val worth: Double? = null, val homeMark: SideMark? = null, val awayMark: SideMark? = null,
 )
 
-/** A side's SquadStat badges as the box sends them: form "top" or "bottom", the points [gap] and the [league] it is in. */
+/**
+ * A side's SquadStat badges as the box sends them: form "top" or "bottom", the points [gap] in the [league] it is in, and
+ * [cupGap] in the [cup] (Champions League or Europa League) it plays.
+ */
 @Serializable
-data class SideMark(val form: String? = null, val gap: Double? = null, val league: String? = null)
+data class SideMark(val form: String? = null, val gap: Double? = null, val league: String? = null, val cupGap: Double? = null, val cup: String? = null)
 
 /** Today's scores by "homeKey|awayKey" (the guide's crests table), from the box every 30 s while [poll] runs. */
 class LiveScores(private val server: SofaServer) {

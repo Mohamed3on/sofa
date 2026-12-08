@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { writeAtomic } from './fs.js'
 import { getJson } from './http.js'
-import { ESPN_LEAGUES, LEAGUE_COMP, teamNameKey } from './match.js'
+import { COMPS, ESPN_LEAGUES, LEAGUE_COMP, teamNameKey } from './match.js'
 
 /**
  * Data kept on disk at [file]: read on first use, fetched again once [maxAgeMs] old (or at once when [stale] says the kept
@@ -157,9 +157,10 @@ const SQUADS_SOURCE = 'https://squadstat.com/api/squad-values'
 
 /**
  * What SquadStat's /form says of a club, which the app shows as badges by its name: [form] "top" or "bottom" when /form
- * lists it, and [gap] the points it is above (or below) where its squad's value puts it in its [league]'s table.
+ * lists it, [gap] the points it is above (or below) where its squad's value puts it in its [league]'s table, and
+ * [cupGap] the same in its [cup]'s league phase (the Champions League or Europa League, as SquadStat's pages measure it).
  */
-export interface TeamMark { form?: 'top' | 'bottom'; gap?: number; league?: string }
+export interface TeamMark { form?: 'top' | 'bottom'; gap?: number; league?: string; cupGap?: number; cup?: string }
 interface Squad extends TeamMark { name: string; value: number }
 /** Club and national team names → squad value in € millions; [marks]: clubs' [TeamMark]s by name (none in a file from before them, which is then read again). */
 export interface Squads { clubs: Record<string, number>; nations: Record<string, number>; marks?: Record<string, TeamMark> }
@@ -173,7 +174,7 @@ const squadValues = keptFile<Squads>({
   async fetch() {
     const { clubs, nations } = await getJson<{ clubs?: Squad[]; nations?: Squad[] }>(SQUADS_SOURCE, { timeoutMs: 30_000, retries: 1, headers: { 'User-Agent': 'sofa' } })
     const byName = (list: Squad[] = []) => Object.fromEntries(list.map((s) => [s.name, Math.round(s.value / 1e6)]))
-    const marks = Object.fromEntries((clubs ?? []).filter((c) => c.form || c.gap).map(({ name, form, gap, league }) => [name, { form, gap, league }]))
+    const marks = Object.fromEntries((clubs ?? []).filter((c) => c.form || c.gap || c.cupGap).map(({ name, form, gap, league, cupGap, cup }) => [name, { form, gap, league, cupGap, cup }]))
     const fresh = { clubs: byName(clubs), nations: byName(nations), marks }
     if (Object.keys(fresh.clubs).length < 50) throw new Error(`only ${Object.keys(fresh.clubs).length} clubs`)
     return fresh
@@ -214,6 +215,8 @@ const GAP_BOOST = 0.02
 const TOP_FORM = 0.2
 const BOTTOM_FORM = 0.1
 const MAX_BOOST = 0.5
+/** The cups SquadStat measures a club's own gap in ([TeamMark.cup], named as their 🏆 group): competition key → name. */
+const GAP_CUPS = Object.fromEntries(COMPS.filter((c) => c.key === 'ucl' || c.key === 'uel').map((c) => [c.key, c.group.replace('🏆 ', '')]))
 
 /** What reading which fixture a title or slot names needs. */
 export type FixtureFacts = Pick<Football, 'fixtures' | 'teamKey' | 'teamLeagues'>
@@ -233,12 +236,12 @@ export interface Football {
   /** The real fixtures near a time ([Fixtures]). */
   fixtures: Fixtures
   /**
-   * A match's worth, € millions, which ranks Live now: both squads' value, raised for sides off their squad's script by
-   * [GAP_BOOST] a point of both gaps together (▲9 v ▼12 is 21 points, +42%) and by each side's form on /form (good form
+   * A match of competition [comp] (its key)'s worth, € millions, which ranks Live now: both squads' value, raised for
+   * sides off their squad's script (in a [GAP_CUPS] cup its gap in that cup, elsewhere in its league) by [GAP_BOOST] a point of both gaps together (▲9 v ▼12 is 21 points, +42%) and by each side's form on /form (good form
    * most), at most [MAX_BOOST]. A share, never a sum: a small club's gap must not outweigh a big squad (a flat €150M made
    * Le Havre's €63M squad outrank Napoli's €425M).
    */
-  worth(home: string, away: string): number
+  worth(home: string, away: string, comp?: string): number
 }
 
 /** The football data from ESPN's [teams] and the [squads]' values. */
@@ -251,8 +254,9 @@ export function footballOf(teams: Record<string, EspnEntry>, squads: Squads): Om
     if (squads.marks?.[name]) marks[key] = squads.marks[name]
   }
   const form = (m?: TeamMark) => m?.form === 'top' ? TOP_FORM : m?.form === 'bottom' ? BOTTOM_FORM : 0
-  const worth = (home: string, away: string) => {
-    const off = [marks[home], marks[away]].reduce((sum, m) => sum + Math.abs(m?.gap ?? 0) * GAP_BOOST + form(m), 0)
+  const gap = (m: TeamMark | undefined, comp?: string) => comp && comp in GAP_CUPS ? (m?.cup === GAP_CUPS[comp] ? m.cupGap : 0) : m?.gap
+  const worth = (home: string, away: string, comp?: string) => {
+    const off = [marks[home], marks[away]].reduce((sum, m) => sum + Math.abs(gap(m, comp) ?? 0) * GAP_BOOST + form(m), 0)
     return ((values[home] ?? 0) + (values[away] ?? 0)) * (1 + Math.min(off, MAX_BOOST))
   }
   const team = (name: string) => { const e = espnTeam(name, teams); return e && { crest: e[0], short: e[1], key: e[2] } }
@@ -286,7 +290,8 @@ export const football = createFootball(async () => (await espnLists()).teams, sq
 export interface Side { key: string; crest: string | null; name: string }
 export interface Fixture { id: string; comp: string; kickoff: number; home: Side; away: Side }
 /** A match's score for the app: home and away score, ESPN's state (pre, in, post) and the clock it shows. */
-export interface Score { hs: number; as: number; state: 'pre' | 'in' | 'post'; clock: string }
+/** A match's score and state; [comp] the competition key of the ESPN league it was read from (none for a teams-only league's). */
+export interface Score { hs: number; as: number; state: 'pre' | 'in' | 'post'; clock: string; comp?: string }
 
 export interface EspnEvent {
   id: string
@@ -462,7 +467,7 @@ let live: { at: number; matches: Record<string, Score>; live: boolean } = { at: 
 let liveLoading: Promise<void> | null = null
 
 async function readLive() {
-  const events: EspnEvent[] = []
+  const events: [league: string, e: EspnEvent][] = []
   let ok = 0
   // Today in the US and in UTC (they differ for the first hours of a UTC day, when Europe's and Asia's matches are already today's).
   const days = [...new Set([espnDay.format(new Date()).replaceAll('-', ''), ymd(Date.now() / 1000)])]
@@ -470,17 +475,17 @@ async function readLive() {
   for (const league of ESPN_LEAGUES) {
     for (const day of days) {
       const read = await scoreboard(league, day, maxAge, { timeoutMs: 8000, retries: 0 }, 'matches')
-      if (read) { events.push(...read); ok++ }
+      if (read) { events.push(...read.map((e): [string, EspnEvent] => [league, e])); ok++ }
     }
   }
   const now = Date.now()
   const matches: Record<string, Score> = {}
-  for (const e of events) {
+  for (const [league, e] of events) {
     const m = scoreOf(e, now)
-    if (m) matches[m[0]] = m[1]
+    if (m) matches[m[0]] = { ...m[1], comp: LEAGUE_COMP[league] }
   }
   // On while one is in play or past its kick-off; a run that reached no league keeps the last answer.
-  const on = events.some((e) => e.status.type.state === 'in' || (e.status.type.state === 'pre' && Date.parse(e.date) <= now))
+  const on = events.some(([, e]) => e.status.type.state === 'in' || (e.status.type.state === 'pre' && Date.parse(e.date) <= now))
   live = ok ? { at: now, matches, live: on } : { ...live, at: now }
   await saveFixtures()
 }
