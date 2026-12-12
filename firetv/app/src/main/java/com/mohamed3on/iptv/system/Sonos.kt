@@ -1,10 +1,13 @@
 package com.mohamed3on.iptv.system
 
 import android.content.Context
+import android.util.Log
 import java.net.DatagramPacket
-import java.net.DatagramSocket
 import java.net.HttpURLConnection
+import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.MulticastSocket
+import java.net.NetworkInterface
 import java.net.SocketTimeoutException
 import java.net.URL
 
@@ -34,7 +37,13 @@ object Sonos {
     }
 
     private fun discover(): List<String> = runCatching {
-        DatagramSocket().use { socket ->
+        MulticastSocket().use { socket ->
+            // Out on the home network's own interface: a VPN covering Sofa (Proton on the TV) leaves the LAN's
+            // addresses out of its tunnel but takes multicast in, where the search reaches no one.
+            NetworkInterface.getNetworkInterfaces().asSequence().firstOrNull {
+                it.isUp && !it.isLoopback && !it.isPointToPoint && it.supportsMulticast() &&
+                    it.inetAddresses.asSequence().any { a -> a is Inet4Address }
+            }?.let { socket.networkInterface = it }
             val search = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\n" +
                 "ST: urn:schemas-upnp-org:device:ZonePlayer:1\r\n\r\n"
             val bytes = search.toByteArray()
@@ -49,15 +58,21 @@ object Sonos {
                     hosts += reply.address.hostAddress ?: continue
                 }
             } catch (_: SocketTimeoutException) {}
-            hosts.filter { HT in http(it, "/xml/device_description.xml") }
+            // Each host on its own: other devices answer the search too (one at .21 answers every search), and their
+            // failing :1400 must not throw away the Beam with them.
+            hosts.filter { host ->
+                runCatching { HT in http(host, "/xml/device_description.xml") }
+                    .onFailure { Log.w("Unmute", "$host: $it") }.getOrDefault(false)
+            }
+                .also { Log.i("Unmute", "search: $hosts answered, bars $it") }
         }
-    }.getOrDefault(emptyList())
+    }.onFailure { Log.w("Unmute", "search failed", it) }.getOrDefault(emptyList())
 
     private fun setUnmuted(host: String) = runCatching {
         http(host, "/MediaRenderer/RenderingControl/Control", "SetMute",
             "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredMute>0</DesiredMute>")
         true
-    }.getOrDefault(false)
+    }.onFailure { Log.w("Unmute", "SetMute to $host failed", it) }.getOrDefault(false)
 
     private fun http(host: String, path: String, action: String? = null, args: String = ""): String {
         val c = URL("http://$host:1400$path").openConnection() as HttpURLConnection
