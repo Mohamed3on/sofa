@@ -38,7 +38,7 @@ class Unmute : Service() {
         if (!audio.isStreamMute(AudioManager.STREAM_MUSIC)) return@Runnable
         sentAt = SystemClock.uptimeMillis()
         thread {
-            val sonos = Sonos.unmute()
+            val sonos = Sonos.unmute(this@Unmute)
             Log.i("Unmute", if (sonos) "unmuted the Sonos over the network" else "no Sonos answered: CEC Mute")
             if (sonos) return@thread
             main.post {
@@ -69,6 +69,7 @@ class Unmute : Service() {
         heard = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
         val filter = IntentFilter("android.media.VOLUME_CHANGED_ACTION").apply { addAction(MUTE_CHANGED) }
         ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        thread { Sonos.find(this) }
     }
 
     override fun onDestroy() {

@@ -1,5 +1,6 @@
 package com.mohamed3on.iptv.system
 
+import android.content.Context
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.HttpURLConnection
@@ -15,13 +16,21 @@ import java.net.URL
 object Sonos {
     // Home-theatre players (Beam, Arc, Ray, Playbar) carry this service; other speakers in the house are left alone.
     private const val HT = "urn:schemas-upnp-org:service:HTControl:1"
-    private var bars: List<String>? = null
+
+    // The bars' addresses are kept on disk and looked up ahead of a press: a Beam idle and muted for long leaves an
+    // SSDP search unanswered just when the press comes, while a request to its own address still reaches it.
+    private fun prefs(context: Context) = context.getSharedPreferences("sonos", Context.MODE_PRIVATE)
+
+    /** Looks for the soundbars and remembers them. Blocking: call off the main thread. */
+    fun find(context: Context): Set<String> =
+        discover().toSet().also { if (it.isNotEmpty()) prefs(context).edit().putStringSet("bars", it).apply() }
 
     /** True if a soundbar took the unmute. Blocking: call off the main thread. */
-    fun unmute(): Boolean {
-        bars?.let { if (it.isNotEmpty() && it.all(::setUnmuted)) return true }
-        bars = discover()
-        return bars!!.isNotEmpty() && bars!!.all(::setUnmuted)
+    fun unmute(context: Context): Boolean {
+        val known = prefs(context).getStringSet("bars", emptySet())!!
+        if (known.isNotEmpty() && known.all(::setUnmuted)) return true
+        val bars = find(context)
+        return bars.isNotEmpty() && bars.all(::setUnmuted)
     }
 
     private fun discover(): List<String> = runCatching {
