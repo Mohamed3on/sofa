@@ -2,7 +2,7 @@ import { afterEach, expect, spyOn, test } from 'bun:test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { filmCopy, markInfringing, titleCopies, torrentioCandidates, type IptvCopy } from './copies'
+import { cometStreams, filmCopy, markInfringing, titleCopies, torrentioCandidates, type IptvCopy } from './copies'
 import { flagLanguages, parseRelease } from './release-name'
 import torrentio from './fixtures/torrentio-movie-tt1375666.json'
 import movie from './fixtures/tmdb-movie-27205.json'
@@ -45,6 +45,19 @@ test('Torrentio streams become candidates with audio languages from the flags, t
     behaviorHints: { filename: 'Inception.2010.2160p.UHD.BDRemux.DTS-HD.MA.5.1.HYBRID.DoVi.P8.by.DVT.mkv' },
   }])
   expect(remux).toMatchObject({ res: 2160, hdr: ['dv', 'hdr10'], dvProfile: 8, audio: 'dts-hd', ch: 6, remux: true })
+})
+
+test("Comet's streams read as Torrentio's: hash from bingeGroup, held flag from ⚡, a torrent Torrentio lists already left out", () => {
+  const comet = (hash: string, file: string) => ({
+    name: '[TB⚡] Comet 2160p',
+    description: `📄 ${file}\n📹 hevc • DV • HDR | 🔊 DTS Lossless • 5.1\n👤 16 💾 72.0 GB 🔎 TheRARBG`,
+    url: 'https://comet.elfhosted.com/playback/secret',
+    behaviorHints: { bingeGroup: `comet|torbox|${hash}`, filename: file },
+  })
+  const c = torrentioCandidates([...torrentio.streams, ...cometStreams([comet('2849211F150E966EF7924F43AEC22727A644E10D', 'Inception.2010.2160p.mkv'), comet('a'.repeat(40), 'Inception.2010.2160p.UHD.Remux.DoVi.DTS-HD.MA.5.1-ARENA.mkv')])])
+  expect(c).toHaveLength(5)
+  expect(c[4]).toMatchObject({ hash: 'a'.repeat(40), name: 'Inception.2010.2160p.UHD.Remux.DoVi.DTS-HD.MA.5.1-ARENA', filename: 'Inception.2010.2160p.UHD.Remux.DoVi.DTS-HD.MA.5.1-ARENA.mkv', cached: true, res: 2160, audio: 'dts-hd', seeds: 16, size: 72 * 2 ** 30 })
+  expect(c[4].file).toBeUndefined()
 })
 
 test('every catalogue copy of a film keeps its language: dubs name the audio, subtitled copies the original', () => {

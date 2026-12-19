@@ -101,7 +101,7 @@ export async function iptvCopies(cfg: XtreamConfig, title: string): Promise<Iptv
   return entries.filter((e) => !readName(e.name, e.category).cam).map((e) => filmCopy(e, measured[String(e.id)]))
 }
 
-interface Stream { name?: string; title?: string; infoHash?: string; fileIdx?: number; url?: string; behaviorHints?: { filename?: string } }
+interface Stream { name?: string; title?: string; description?: string; infoHash?: string; fileIdx?: number; url?: string; behaviorHints?: { filename?: string; bingeGroup?: string } }
 type Candidate = Omit<RdCopy, 'kbps'>
 const UNIT: Record<string, number> = { KB: 2 ** 10, MB: 2 ** 20, GB: 2 ** 30, TB: 2 ** 40 }
 
@@ -115,6 +115,7 @@ const UNIT: Record<string, number> = { KB: 2 ** 10, MB: 2 ** 20, GB: 2 ** 30, TB
  */
 export function torrentioCandidates(streams: Stream[]): Candidate[] {
   const seen = new Set<string>()
+  const torrents = new Set<string>()
   return streams.flatMap((s) => {
     const [label = '', quality = ''] = (s.name ?? '').split('\n')
     const lines = (s.title ?? '').split('\n')
@@ -123,8 +124,10 @@ export function torrentioCandidates(streams: Stream[]): Candidate[] {
     const hash = (s.infoHash ?? resolve?.[1] ?? '').toLowerCase()
     const file = s.fileIdx ?? (/^\d+$/.test(resolve?.[2] ?? '') ? Number(resolve![2]) : undefined)
     const key = `${hash}:${file}`
-    if (!hash || stats < 1 || seen.has(key) || /^(cam|telesync|telecine|scr|3d)/i.test(quality)) return []
+    // A copy without a file index (Comet's) is a torrent an earlier source may already list by file.
+    if (!hash || stats < 1 || seen.has(key) || (file == null && torrents.has(hash)) || /^(cam|telesync|telecine|scr|3d)/i.test(quality)) return []
     seen.add(key)
+    torrents.add(hash)
     const size = lines[stats].match(/💾 ([\d.]+) ([KMGT]B)/)
     const flags = lines.slice(stats + 1).join(' ')
     const a = parseRelease([...lines.slice(0, stats), quality, s.behaviorHints?.filename ?? ''].join('\n'))
@@ -145,12 +148,46 @@ export function torrentioCandidates(streams: Stream[]): Candidate[] {
   })
 }
 
+/** Comet's settings for the box's debrid account (TorBox's, else Real-Debrid's), base64 in its URL as its configure page makes them; null without a key. */
+function cometConfig(): string | null {
+  const [service, key] = process.env.TORBOX_TOKEN ? ['torbox', process.env.TORBOX_TOKEN] : process.env.REAL_DEBRID_TOKEN ? ['realdebrid', process.env.REAL_DEBRID_TOKEN] : []
+  if (!key) return null
+  const settings = {
+    maxResultsPerResolution: 0, maxSize: 0, cachedOnly: false, removeTrash: true, resultFormat: ['all'],
+    debridService: service, debridApiKey: key, debridStreamProxyPassword: '',
+    languages: { required: [], exclude: [], preferred: [] }, resolutions: {},
+    options: { remove_ranks_under: -10000000000, allow_english_in_languages: false, remove_unknown_languages: false },
+  }
+  return Buffer.from(JSON.stringify(settings)).toString('base64')
+}
+
+/**
+ * Comet's streams in Torrentio's format: the hash is bingeGroup's last field ("comet|torbox|<hash>"), the file
+ * ("📄 <file>") stands for the release name, and "⚡" in the name ("[TB⚡] Comet 2160p") marks a copy the debrid holds.
+ * Its play URL (which holds the key) is dropped.
+ */
+export function cometStreams(streams: Stream[]): Stream[] {
+  return streams.flatMap((s) => {
+    const hash = s.behaviorHints?.bingeGroup?.split('|').pop() ?? ''
+    const [file = '', ...rest] = (s.description ?? '').split('\n')
+    if (!/^[0-9a-f]{40}$/i.test(hash) || !file.startsWith('📄')) return []
+    const quality = s.name?.match(/Comet (\S+)/)?.[1] ?? ''
+    return [{
+      name: `${s.name?.includes('⚡') ? '[TB+] ' : ''}Comet\n${quality === 'unknown' ? '' : quality}`,
+      title: [file.replace('📄', '').trim().replace(/\.(mkv|mp4|avi|m4v|ts)$/i, ''), ...rest].join('\n'),
+      infoHash: hash,
+      ...(s.behaviorHints?.filename && { behaviorHints: { filename: s.behaviorHints.filename } }),
+    }]
+  })
+}
+
 const readJson = <T>(file: string, empty: T) => readFile(file, 'utf8').then((s) => JSON.parse(s) as T).catch(() => empty)
 
 // Torrentio answers per IMDb id (and season and episode), asked with the debrid key (TorBox's, else
 // Real-Debrid's) so copies carry its "[TB+]" / "[RD+]" flag, else, without a key or when that fails, bare.
-// TorrentsDB (Torrentio's format, its own trackers and servers) is asked alongside and merged in after
-// Torrentio's copies, so either one being down costs nothing; an answer missing one is re-asked after 5 min.
+// TorrentsDB (Torrentio's format, its own trackers and servers) and, with a debrid key, Comet (ElfHosted's,
+// which searches only for a debrid account; it lists far more releases) are asked alongside and merged in
+// after Torrentio's copies, so any one being down costs nothing; an answer missing one is re-asked after 5 min.
 // Cached 2 h, as the flags change, in this process and on disk (so a restart stays warm); an older answer
 // is served at once while a fresh one is fetched, and kept a week for when both fail. A failed lookup isn't
 // retried for 5 minutes. The key never leaves this function.
@@ -175,7 +212,12 @@ async function torrentio(path: string): Promise<Candidate[]> {
     const key = process.env.TORBOX_TOKEN ? `torbox=${process.env.TORBOX_TOKEN}/` : process.env.REAL_DEBRID_TOKEN ? `realdebrid=${process.env.REAL_DEBRID_TOKEN}/` : ''
     const list = (url: string) => getJson<{ streams?: Stream[] }>(`${url}stream/${path}.json`, { timeoutMs: 8000, retries: 1 })
     const primary = list(`https://torrentio.strem.fun/${key}`)
-    job = Promise.allSettled([key ? primary.catch(() => list('https://torrentio.strem.fun/')) : primary, list('https://torrentsdb.com/')])
+    const comet = cometConfig()
+    job = Promise.allSettled([
+      key ? primary.catch(() => list('https://torrentio.strem.fun/')) : primary,
+      list('https://torrentsdb.com/'),
+      ...(comet ? [list(`https://comet.elfhosted.com/${comet}/`).then((a) => ({ streams: cometStreams(a.streams ?? []) }))] : []),
+    ])
       .then((answers) => {
         const got = answers.flatMap((a) => (a.status === 'fulfilled' ? [a.value.streams ?? []] : []))
         if (!got.length) throw (answers[0] as PromiseRejectedResult).reason
