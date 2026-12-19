@@ -147,7 +147,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /** The VPN app ☰ offers to open when the line is too slow on the plain route. */
-private const val PROTON = "ch.protonvpn.android"
+private const val NORD = "com.nordvpn.android"
 private const val BANNER_MS = 4_000L
 /** The info view is a peek: it closes on its own this long after opening or the last zap. */
 private const val INFO_MS = 10_000L
@@ -659,9 +659,9 @@ private fun PlayerChrome(
             val effective by graph.route.effective.collectAsState()
             val vpnOn by graph.network.vpn.collectAsState()
             val context = LocalContext.current
-            val proton = remember { context.packageManager.run { getLeanbackLaunchIntentForPackage(PROTON) ?: getLaunchIntentForPackage(PROTON) } }
+            val nord = remember { context.packageManager.run { getLeanbackLaunchIntentForPackage(NORD) ?: getLaunchIntentForPackage(NORD) } }
             QuickPanel(
-                onVpn = proton?.takeIf { !vpnOn }?.let { { context.startActivity(it) } },
+                onVpn = nord?.takeIf { !vpnOn }?.let { { context.startActivity(it) } },
                 vpnFirst = health?.reason?.contains("VPN") == true,
                 modifier = m,
                 open = layer == Layer.QuickPanel,

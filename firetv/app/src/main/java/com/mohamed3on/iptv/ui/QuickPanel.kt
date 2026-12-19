@@ -70,7 +70,7 @@ fun QuickPanel(
     /** Fetches the channels and guide now; [refreshStatus] is how the last press went, null before one. */
     onRefresh: () -> Unit,
     refreshStatus: String?,
-    /** Opens Proton VPN to connect; null hides the row (VPN on, or no Proton). The app then streams over it by itself. */
+    /** Opens NordVPN to connect; null hides the row (VPN on, or no NordVPN). The app then streams over it by itself. */
     onVpn: (() -> Unit)? = null,
     /** The line is too slow on the plain route ("VPN may help ☰"): the panel opens on Turn on VPN. */
     vpnFirst: Boolean = false,
@@ -148,7 +148,7 @@ fun QuickPanel(
                             PanelRow("Audio", audio.selected?.let(::languageName), focus = audioRow) { page = Page.Audio }
                         }
                         PanelRow("Connection", routeValue(choice, effective), focus = connectionRow) { page = Page.Connection }
-                        if (onVpn != null) PanelRow("Turn on VPN", "Proton VPN", focus = vpnRow, onClick = onVpn)
+                        if (onVpn != null) PanelRow("Turn on VPN", "NordVPN", focus = vpnRow, onClick = onVpn)
                         // Multi-view (U11).
                         Column(verticalArrangement = Arrangement.spacedBy(Space.xs), content = views)
                         PanelRow("Refresh guide", refreshStatus, onClick = onRefresh)

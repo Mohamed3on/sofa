@@ -38,7 +38,7 @@ object Sonos {
 
     private fun discover(): List<String> = runCatching {
         MulticastSocket().use { socket ->
-            // Out on the home network's own interface: a VPN covering Sofa (Proton on the TV) leaves the LAN's
+            // Out on the home network's own interface: a VPN covering Sofa (NordVPN on the TV) leaves the LAN's
             // addresses out of its tunnel but takes multicast in, where the search reaches no one.
             NetworkInterface.getNetworkInterfaces().asSequence().firstOrNull {
                 it.isUp && !it.isLoopback && !it.isPointToPoint && it.supportsMulticast() &&

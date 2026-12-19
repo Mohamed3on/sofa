@@ -26,7 +26,7 @@
     <queries>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
         <!-- ☰'s Turn on VPN opens it. -->
-        <package android:name="ch.protonvpn.android" />
+        <package android:name="com.nordvpn.android" />
     </queries>
 
     <application
