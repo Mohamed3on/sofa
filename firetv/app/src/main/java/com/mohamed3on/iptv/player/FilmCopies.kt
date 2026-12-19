@@ -272,9 +272,9 @@ class FilmCopies(
         scope.launch { debrid.status.collect { s -> synchronized(held) { held.toList() }.forEach { it.debridOff(s.state == DebridState.NotPremium) } } }
     }
 
-    /** [title]'s plan: a recent one kept, else a new one, asking the box now. */
+    /** [title]'s plan: a recent one kept (not one the box failed, or left pending when the asks ran out), else a new one, asking the box now. */
     fun plan(title: String): CopyPlan = synchronized(plans) {
-        plans[title]?.takeIf { it.holders > 0 || now() - it.keptFrom < KEEP_MS && !it.state.value.failed }
+        plans[title]?.takeIf { it.holders > 0 || now() - it.keptFrom < KEEP_MS && !it.state.value.let { s -> s.failed || s.asked && s.answer?.debridPending == true } }
             ?: CopyPlan(title, debrid, choices, setup, { capacity.typicalMbps(it, now()) }, scope, now, ip, linked).also {
                 plans[title] = it
                 held += it
@@ -303,15 +303,20 @@ class FilmCopies(
     private suspend fun gather(plan: CopyPlan) {
         var failed = false
         try {
-            repeat(ASKS) { i ->
+            // The box keeps looking while it says pending (ArabP2P's queue can take minutes), so it is asked until it's done.
+            var gap = REASK_MS
+            var waited = 0L
+            while (true) {
                 val a = fetch(plan.title).getOrNull()?.let(::answerOf)
                 if (a == null) {
                     failed = true
                     return
                 }
                 plan.answered(a)
-                if (!a.debridPending || i == ASKS - 1) return
-                delay(REASK_MS)
+                if (!a.debridPending || waited >= PENDING_MS) return
+                delay(gap)
+                waited += gap
+                gap = (gap * 2).coerceAtMost(MAX_REASK_MS)
             }
         } finally {
             plan.ended(failed)
@@ -320,9 +325,10 @@ class FilmCopies(
 
     private companion object {
         const val KEEP_MS = 30 * 60_000L
-        /** A pending debrid side is asked again this much later, at most [ASKS] asks in all. */
+        /** A pending debrid side is asked again this much later, the gap doubling to [MAX_REASK_MS], for up to [PENDING_MS]. */
         const val REASK_MS = 2_500L
-        const val ASKS = 3
+        const val MAX_REASK_MS = 15_000L
+        const val PENDING_MS = 5 * 60_000L
     }
 }
 

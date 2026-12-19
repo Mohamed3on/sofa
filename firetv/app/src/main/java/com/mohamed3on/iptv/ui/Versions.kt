@@ -236,7 +236,7 @@ internal fun Versions(title: String, data: VersionsData, first: FocusRequester, 
             }
         }
         item(key = "sources") { Heading("Sources") }
-        item(key = "rd") { PanelRow(debridStatus.name, stateText(debridStatus.state, data.answer)) {} }
+        item(key = "rd") { PanelRow(debridStatus.name, stateText(debridStatus.state, data.prepared)) {} }
         item(key = "iptv") { PanelRow("IPTV", if (data.answer?.iptvUnavailable == true) "Unavailable" else "Ready") {} }
     }
 }
@@ -385,7 +385,7 @@ private fun debridState(c: Copy, checks: Map<String, DebridCheck>, service: Stri
     }
 }
 
-private fun stateText(state: DebridState, answer: TitleAnswer?) = when (state) {
+private fun stateText(state: DebridState, prepared: Prepared) = when (state) {
     DebridState.NoToken -> "No key on the box"
     DebridState.TokenInvalid -> "Key refused"
     DebridState.RateLimited -> "Busy, adds paused"
@@ -393,8 +393,8 @@ private fun stateText(state: DebridState, answer: TitleAnswer?) = when (state) {
     DebridState.Denied -> "Refused (account or IP)"
     DebridState.NotPremium -> "Premium ended"
     DebridState.Ok -> when {
-        answer?.debridPending == true -> "Searching…"
-        answer?.debridUnavailable == true -> "Search unavailable"
+        prepared.answer?.debridPending == true && !prepared.asked -> "Searching…"
+        prepared.answer?.let { it.debridPending || it.debridUnavailable } == true -> "Search unavailable"
         else -> "Ready"
     }
 }

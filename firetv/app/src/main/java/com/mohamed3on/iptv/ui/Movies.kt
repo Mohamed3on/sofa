@@ -1936,7 +1936,7 @@ private fun Unavailable(focus: FocusRequester, onRetry: () -> Unit) {
 }
 
 /** Every source has answered and no copy plays here: the title stays, its page says so (R21). */
-private val Prepared.unavailable get() = plays == null && debridChecked && ranking != null && answer?.debridPending == false
+private val Prepared.unavailable get() = plays == null && debridChecked && ranking != null && answer?.let { !it.debridPending || asked } == true
 
 /**
  * Where focus goes back to on a title page after a page its cast or More like this opened: the item [opened]

@@ -68,6 +68,24 @@ class FilmCopiesTest {
         assertEquals("iptv:7", notCached.value.plays?.id)
     }
 
+    // God Is Shy: ArabP2P's queue kept the box pending well past the old three asks, so the page said "Searching…" for good.
+    @Test
+    fun `keeps asking while the box stays pending, until it answers`() = runTest {
+        var asks = 0
+        val films = FilmCopies(
+            fetch = {
+                asks++
+                Result.success(CopiesAnswer("movie:1", "en", sources = CopySources(rd = if (asks < 5) "pending" else "ok"), copies = if (asks < 5) listOf(iptv) else listOf(iptv, rd4k)))
+            },
+            debrid = FakeDebrid { true }, choices = CopyChoices(MapStore()), capacity = Capacity(MapStore()), setup = { tv }, scope = backgroundScope,
+        )
+        val ready = films.state("movie:1")
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(5, asks)
+        assertEquals("rd:aa:2", ready.value.plays?.id)
+    }
+
     // #22: past the 30 minutes a plan is kept, a play's plan isn't replaced by an empty one (its IPTV container with it).
     @Test
     fun `a play keeps its plan past the 30 minutes, and the plan is let go 30 minutes after it`() = runTest {
