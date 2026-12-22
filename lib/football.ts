@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { writeAtomic } from './fs.js'
 import { getJson } from './http.js'
-import { COMPS, ESPN_LEAGUES, LEAGUE_COMP, teamNameKey } from './match.js'
+import { COMPS, ESPN_LEAGUES, LEAGUE_COMP, OTHER, teamNameKey } from './match.js'
 
 /**
  * Data kept on disk at [file]: read on first use, fetched again once [maxAgeMs] old (or at once when [stale] says the kept
@@ -43,10 +43,10 @@ function keptFile<T extends object>(o: { label: string; file: () => string; maxA
 const espnCrest = (href: string) => `https://a.espncdn.com/combiner/i?img=${new URL(href).pathname}&w=64&h=64`
 
 const ESPN_MS = 7 * 864e5
-export interface EspnTeam { displayName?: string; shortDisplayName?: string; name?: string; location?: string; logos?: { href?: string }[] }
+export interface EspnTeam { id?: string; displayName?: string; shortDisplayName?: string; name?: string; location?: string; logos?: { href?: string }[] }
 
-/** An ESPN team: its small crest, short name ("Man Utd"), the one key every name of it maps to (its full name's), and every league of ours it plays in. */
-export type EspnEntry = [crest: string, short: string, key: string, leagues: string[]]
+/** An ESPN team: its small crest, short name ("Man Utd"), the one key every name of it maps to (its full name's), every league of ours it plays in, and its ESPN id (a club's women's side has its own). */
+export type EspnEntry = [crest: string, short: string, key: string, leagues: string[], id?: string]
 
 /** ESPN's key for a team: its full name's, which its scoreboard rows carry too ([espnKey] of their team). */
 export const espnKey = (t: EspnTeam) => teamNameKey(t.displayName || t.name || t.location || '')
@@ -62,7 +62,7 @@ export function espnTeams(lists: [league: string, teams: EspnTeam[]][]): Record<
     let entry = byTeam.get(key)
     if (entry) {
       if (!entry[3].includes(league)) entry[3].push(league)
-    } else byTeam.set(key, (entry = [espnCrest(href), t.shortDisplayName || t.displayName || '', key, [league]]))
+    } else byTeam.set(key, (entry = [espnCrest(href), t.shortDisplayName || t.displayName || '', key, [league], t.id]))
     for (const n of [t.displayName, t.shortDisplayName, t.name, t.location]) {
       const k = n ? teamNameKey(n) : ''
       if (k && !(k in out)) out[k] = entry
@@ -77,7 +77,7 @@ const espnLists = keptFile<{ teams: Record<string, EspnEntry>; leagues?: string 
   file: () => process.env.CRESTS_ESPN_FILE ?? fileURLToPath(new URL('../.cache/crests-espn.json', import.meta.url)),
   maxAgeMs: ESPN_MS,
   empty: { teams: {} },
-  stale: (k) => k.leagues !== ESPN_LEAGUES.join() || !Array.isArray(Object.values(k.teams)[0]?.[3]),
+  stale: (k) => k.leagues !== ESPN_LEAGUES.join() || !Object.values(k.teams)[0]?.[4],
   async fetch() {
     const lists: [string, EspnTeam[]][] = []
     for (const league of ESPN_LEAGUES) {
@@ -285,7 +285,8 @@ export const football = createFootball(async () => (await espnLists()).teams, sq
 // Live now and the 🏆 groups go by) for the competitions COMPS has, yesterday to tomorrow (UTC), read again hourly and
 // kept on disk; and today's scores (today in the US and in UTC), asked only while the app asks (it polls on live TV), at most every 30 s while a
 // match is on or due, else every 10 minutes, kept in memory. A poll's read of today refreshes today's fixtures too, and
-// an hourly refresh takes today's from the last poll. A competition-day ESPN couldn't be read for counts as uncovered.
+// an hourly refresh takes today's from the last poll. ESPN's board of every league at once ([ALL]) adds the matches of big
+// teams in any other competition, so none needs listing first (the 2026 Supercoppa was missing for that). A competition-day ESPN couldn't be read for counts as uncovered.
 
 export interface Side { key: string; crest: string | null; name: string }
 export interface Fixture { id: string; comp: string; kickoff: number; home: Side; away: Side }
@@ -301,6 +302,12 @@ export interface EspnEvent {
 }
 
 const DAY_S = 86_400
+/** ESPN's board of every league at once; read for the matches of big teams only ([ofBigTeams]). */
+const ALL = 'all'
+/** A team this valuable (€ millions) is big: about the 70 richest clubs and 30 nations. */
+const BIG_TEAM = 200
+/** Each board of ours with its competition key. */
+const BOARD_COMP: Record<string, string> = { ...LEAGUE_COMP, [ALL]: OTHER }
 const FIXTURES_MS = 3600_000
 const LIVE_MS = 30_000
 const IDLE_MS = 600_000
@@ -321,9 +328,9 @@ function scoreboard(league: string, day: string, maxAgeMs: number, http: { timeo
   if (b && Date.now() - b.at < maxAgeMs) return Promise.resolve(b.events)
   let job = reading.get(key)
   if (!job) {
-    job = getJson<{ events?: EspnEvent[] }>(`https://site.api.espn.com/apis/site/v2/sports/soccer/${league}/scoreboard?dates=${day}`, http)
-      .then((res) => {
-        const events = res.events ?? []
+    job = getJson<{ events?: EspnEvent[] }>(`https://site.api.espn.com/apis/site/v2/sports/soccer/${league}/scoreboard?dates=${day}&limit=1000`, http)
+      .then(async (res) => {
+        const events = league === ALL ? await ofBigTeams(res.events ?? []) : res.events ?? []
         boards.set(key, { at: Date.now(), events })
         keepFixtures(league, day, events)
         return events
@@ -333,6 +340,16 @@ function scoreboard(league: string, day: string, maxAgeMs: number, http: { timeo
     reading.set(key, job)
   }
   return job
+}
+
+/** The [events] with a side worth [BIG_TEAM] or more, by ESPN's id: women's sides and namesakes (Ecuador's Barcelona) share only the name. */
+export function bigTeamEvents(events: EspnEvent[], teams: Record<string, EspnEntry>, values: Record<string, number>): EspnEvent[] {
+  const big = new Set(Object.values(teams).filter((t) => t[4] && values[t[2]] >= BIG_TEAM).map((t) => t[4]))
+  return events.filter((e) => Object.values(sidesOf(e)).some((s) => big.has(s?.team.id)))
+}
+const ofBigTeams = async (events: EspnEvent[]) => {
+  const { teams } = await espnLists()
+  return bigTeamEvents(events, teams, footballOf(teams, await squadValues()).values)
 }
 
 /** Each "league|YYYYMMDD" ESPN answered for: its fixtures and when. */
@@ -378,7 +395,7 @@ export function fixturesOf(events: EspnEvent[], comp: string): Fixture[] {
 
 /** A read of [league]'s scoreboard for [day]: its fixtures, when it is a competition of ours. */
 function keepFixtures(league: string, day: string, events: EspnEvent[]) {
-  const comp = LEAGUE_COMP[league]
+  const comp = BOARD_COMP[league]
   if (!comp) return
   const k = keptFixtureDays()
   const key = `${league}|${day}`
@@ -403,7 +420,7 @@ async function refreshFixtures() {
   const k = keptFixtureDays()
   const today = Math.floor(Date.now() / 1000 / DAY_S) * DAY_S
   const days = [today - DAY_S, today, today + DAY_S].map(ymd)
-  const jobs = Object.keys(LEAGUE_COMP).flatMap((league) => days.map((d) => ({ league, d })))
+  const jobs = Object.keys(BOARD_COMP).flatMap((league) => days.map((d) => ({ league, d })))
   for (let i = 0; i < jobs.length; i += 6) {
     await Promise.all(jobs.slice(i, i + 6).map(({ league, d }) => scoreboard(league, d, FIXTURES_MS, { timeoutMs: 10_000, retries: 1 }, 'fixtures')))
   }
@@ -412,6 +429,13 @@ async function refreshFixtures() {
   for (const key of boards.keys()) if (!days.includes(key.split('|')[1])) boards.delete(key)
   whole = true
   await saveFixtures(true)
+}
+
+/** The kept fixtures, each once: a match of ours is on [ALL]'s board too, and keeps its own competition. */
+function eachFixture(k: KeptFixtures): Fixture[] {
+  const all = Object.values(k).flatMap((v) => v.fixtures)
+  const ours = new Set(all.filter((f) => f.comp !== OTHER).map((f) => f.id))
+  return all.filter((f) => f.comp !== OTHER || !ours.has(f.id))
 }
 
 /** The fixtures as kept, and which competition-days ESPN answered for within the last day. */
@@ -428,13 +452,13 @@ export function keptFixtures(k: KeptFixtures = keptFixtureDays()): Fixtures {
     lastRun = Date.now()
     fixturesLoading = refreshFixtures().finally(() => (fixturesLoading = null))
   }
-  const all = Object.values(k).flatMap((v) => v.fixtures)
+  const all = eachFixture(k)
   const fresh = new Set(Object.entries(k).filter(([, v]) => Date.now() - v.at < DAY_S * 1000).map(([key]) => key))
   // ESPN files a match under its US date, so an instant's UTC day and the day before must both have been read.
   const read = (league: string, t: number) => [t, t - DAY_S].every((s) => fresh.has(`${league}|${ymd(s)}`))
   return {
     near: (from, to, comp) => all.filter((f) => f.kickoff >= from && f.kickoff <= to && (!comp || f.comp === comp)),
-    covered: (t, comp) => Object.entries(LEAGUE_COMP).every(([league, c]) => (comp && c !== comp) || read(league, t)),
+    covered: (t, comp) => Object.entries(BOARD_COMP).every(([league, c]) => (comp && c !== comp) || read(league, t)),
   }
 }
 
@@ -448,6 +472,8 @@ async function readyFixtures(): Promise<Fixtures> {
 /** Matches further from now than these are some other day's, which a cup's scoreboard can show. */
 const BEFORE_MS = 8 * 3600_000
 const AHEAD_MS = 16 * 3600_000
+/** A match is over this long after its kick-off, extra time and penalties in. */
+const OVER_MS = 3 * 3600_000
 const kickoff = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit', hour12: false })
 
 /** An ESPN event as ["homeKey|awayKey", state]; null for one postponed, called off, or not today's. */
@@ -479,10 +505,17 @@ async function readLive() {
     }
   }
   const now = Date.now()
+  // The other matches of big teams, from every league's board: read only on a day with one, and as often as the rest only while one is on.
+  const others = eachFixture(keptFixtureDays()).filter((f) => f.comp === OTHER && f.kickoff * 1000 > now - BEFORE_MS && f.kickoff * 1000 < now + AHEAD_MS)
+  const othersOn = others.some((f) => f.kickoff * 1000 <= now && f.kickoff * 1000 > now - OVER_MS)
+  if (others.length) for (const day of days) {
+    const read = await scoreboard(ALL, day, othersOn ? LIVE_MS : IDLE_MS, { timeoutMs: 8000, retries: 0 }, 'matches')
+    events.push(...(read ?? []).filter((e) => others.some((f) => f.id === e.id)).map((e): [string, EspnEvent] => [ALL, e]))
+  }
   const matches: Record<string, Score> = {}
   for (const [league, e] of events) {
     const m = scoreOf(e, now)
-    if (m) matches[m[0]] = { ...m[1], comp: LEAGUE_COMP[league] }
+    if (m) matches[m[0]] = { ...m[1], comp: BOARD_COMP[league] }
   }
   // On while one is in play or past its kick-off; a run that reached no league keeps the last answer.
   const on = events.some(([, e]) => e.status.type.state === 'in' || (e.status.type.state === 'pre' && Date.parse(e.date) <= now))

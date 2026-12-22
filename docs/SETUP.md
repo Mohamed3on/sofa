@@ -21,7 +21,7 @@ Copy [`.env.example`](../.env.example) to `.env` and fill in the required block:
 | Which categories are listed | `KEEP` (one provider's category ids, which only apply on that provider), `AUTO_REGION` and `AUTO_TOPIC` (picked by name on any provider), or `EXTRA_CATEGORIES` in `.env` |
 | The groups, their names and order | `B` (a list of all the groups), `CAT_BUCKET`, `bucketForCategory` |
 | Which language's feed comes first | `languageRank`, `regionPref` |
-| The 🏆 league and cup groups | `COMPS` |
+| The 🏆 league and cup groups | `COMPS` in `lib/match.ts`; `BIG_TEAM` in `lib/football.ts` for whose other matches count |
 | Which films are listed | `claims4K` in `lib/provider.ts` (4K categories), `ufcReplays` |
 
 Out of the box, on any provider other than the original, the server lists UK, ES, DE, IT, FR and AR football, tennis, UFC and general sport categories, as long as their names start with a region prefix like `UK|`, `UK |` or `UK:`. For anything else, either set `EXTRA_CATEGORIES` (a regex over category names; each match becomes its own group) or edit the rules above. To see your provider's category names:

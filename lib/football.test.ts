@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { createFootball, espnTeams, type EspnTeam, type Squads } from './football.js'
+import { bigTeamEvents, createFootball, espnTeams, type EspnEvent, type EspnTeam, type Squads } from './football.js'
 
 const team = (displayName: string, more: Partial<EspnTeam> = {}): EspnTeam => ({ displayName, logos: [{ href: `https://a.espncdn.com/i/teamlogos/soccer/500/${displayName.length}.png` }], ...more })
 const LISTS = espnTeams([
@@ -43,4 +43,20 @@ test('in the Champions League or Europa League a side counts its gap in that cup
   expect(fb.worth('lyon', 'marseille', 'uel')).toBeCloseTo(700 * 1.26)
   // no gap in a cup it doesn't play
   expect(fb.worth('lyon', 'marseille', 'ucl')).toBeCloseTo(700 * 1.2)
+})
+
+test('any competition\'s match with a big team is kept, by ESPN\'s id: not its women\'s side, a namesake, or two small teams', () => {
+  const teams = espnTeams([['ita.1', [team('Lazio', { id: '112' }), team('Lecce', { id: '113' })]], ['esp.1', [team('Barcelona', { id: '83' })]]])
+  const event = (id: string, home: [string, string], away: [string, string]): EspnEvent => ({
+    id, date: '2026-12-22T20:00Z', status: { type: { state: 'pre' } },
+    competitions: [{ competitors: [{ homeAway: 'home', team: { id: home[0], displayName: home[1] } }, { homeAway: 'away', team: { id: away[0], displayName: away[1] } }] }],
+  })
+  const kept = bigTeamEvents([
+    event('friendly', ['9', 'Al Ahly'], ['83', 'Barcelona']),
+    event('women', ['20093', 'Real Madrid'], ['20091', 'Barcelona']),
+    event('ecuador', ['2686', 'Barcelona'], ['18439', 'Macará']),
+    event('small', ['113', 'Lecce'], ['9', 'Al Ahly']),
+    event('supercup', ['110', 'Internazionale'], ['112', 'Lazio']),
+  ], teams, { lazio: 356, lecce: 82, barcelona: 1350 })
+  expect(kept.map((e) => e.id)).toEqual(['friendly', 'supercup'])
 })
