@@ -23,8 +23,9 @@ export const COMPS: Competition[] = [
   { key: 'cdr', group: '🏆 Copa del Rey', espn: ['esp.copa_del_rey'], logo: '500-dark/80', re: /copa del rey|كأس ملك إسبانيا|كأس الملك الإسباني/i, not: /barcos|baloncesto/i },
   { key: 'facup', group: '🏆 FA Cup', espn: ['eng.fa'], logo: '500-dark/40', re: /\bFA Cup\b|كأس الاتحاد الإنجليزي/i, not: /youth|trophy|vase|scottish|welsh|irish/i },
   { key: 'eflcup', group: '🏆 EFL Cup', espn: ['eng.league_cup'], logo: '500-dark/41', re: /carabao|\bEFL Cup\b|\bleague cup\b|كأس الرابطة الإنجليزية|كأس كاراباو/i, not: /adib|\buae\b|scottish|welsh|irish|premier sports cup/i },
-  { key: 'coppa', group: '🏆 Coppa Italia', espn: ['ita.coppa_italia'], logo: '500/2192', re: /coppa italia|كأس إيطاليا/i, not: /serie c|primavera/i },
+  { key: 'coppa', group: '🏆 Coppa Italia', espn: ['ita.coppa_italia'], logo: '500/2192', re: /\bcoppa italia|كأس إيطاليا/i, not: /serie c|primavera/i },
   { key: 'pokal', group: '🏆 DFB-Pokal', espn: ['ger.dfb_pokal'], logo: '500-dark/2061', re: /dfb[- ]?pokal|كأس ألمانيا/i },
+  { key: 'supercup', group: '🏆 Super Cups', espn: ['uefa.super_cup', 'esp.super_cup', 'ita.super_cup', 'ger.super_cup', 'fra.super_cup'], matchOnly: true, re: /super[- ]?cup\b|super ?copp?a\b|superta[çc]a (?:de |da )?(?:it[áa]lia|espanha|alemanha|fran[çc]a|europeia|uefa)|superpuchar (?:w[łl]och|hiszpanii|niemiec|francji|europy|uefa)|troph[ée]e des champions|السوبر (?:الإيطالي|الإسباني|الألماني|الفرنسي|الأوروبي)/i, not: /saudi|egypt|turk|t[üu]rk|brasil|argentin|\bcaf\b|\bafc\b|endesa|\bacb\b|lega ?basket|serie c|primavera/i },
   { key: 'wc', group: '🏆 World Cup', espn: ['fifa.worldq.uefa', 'fifa.world'], logo: '500-dark/4', matchOnly: true, re: /fifa world cup|world cup qualif|\bWCQ\b|copa (?:mundial|del mundo) de la fifa|mundial de la fifa|(?:eliminatorias|clasificaci[oó]n) (?:al |para el |del )?mundial|eliminatorias sudamericanas|copa do mundo (?:da )?fifa|(?:eliminatórias|qualificação|apuramento) (?:para o |da copa do |do )?mundial|wm[- ]?quali|fu(?:ß|ss)ball[- ]wm|fifa[- ]wm\b|coupe du monde (?:de la )?fifa|(?:qualifications?|éliminatoires) (?:pour la |à la |de la )?coupe du monde|qualificazioni (?:ai )?mondiali|mondiali di calcio|coppa del mondo fifa|تصفيات كأس العالم|كأس العالم (?:لكرة القدم|فيفا|20\d\d)/i, not: /club|clubes|klub|للأندية|\bu-?\d{2}\b|sub-?\d{2}|futsal|beach|esport|fifae|للسيدات|للشباب|للناشئين/i },
   { key: 'euro', group: '🏆 Euro', espn: ['uefa.euroq', 'uefa.euro'], logo: '500-dark/74', matchOnly: true, re: /\buefa euro\b|\beuro 20\d\d\b|euro qualif|european qualifiers|european championship qualif|em[- ]?quali|fu(?:ß|ss)ball[- ]em\b|eurocopa|(?:clasificaci[oó]n|eliminatorias) (?:para la |de la )?euro\b|europei di calcio|qualificazioni (?:agli )?europei|championnat d'europe de football|(?:qualifications?|éliminatoires) (?:pour l'|à l'|de l')euro\b|(?:qualificação|apuramento) (?:para o )?euro\b|كأس أمم أوروبا|يورو 20\d\d|تصفيات (?:كأس )?أمم أوروبا|تصفيات يورو/i, not: /\bu-?\d{2}\b|sub-?\d{2}|futsal|beach|euro ?basket|eurovolley|euro ?hockey|floorball|euroleague|eurocup|darts/i },
   { key: 'unl', group: '🏆 Nations League', espn: ['uefa.nations'], logo: '500-dark/2395', matchOnly: true, re: /nations[- ]league|liga de naciones|liga das na[cç][õo]es|ligue des nations|liga narod[oó]w|liga n[aá]rod[uůo]v?|liga nacija|uluslar ligi|nemzetek lig|liga na[tţț]iunilor|лига наций|دوري الأمم الأوروبية/i, not: /concacaf|\bu-?\d{2}\b|sub-?\d{2}/i },
@@ -34,7 +35,7 @@ export const COMPS: Competition[] = [
 /** ESPN leagues read only for their teams (crests, team keys, live scores): no competition of ours, but their clubs play in ours. */
 const TEAMS_ONLY = ['por.1', 'ned.1', 'sco.1', 'tur.1', 'ksa.1', 'usa.1', 'fra.coupe_de_france']
 /** Every ESPN league we read teams from: our club competitions' (top leagues first, so a short name two teams share keeps
- *  theirs), the teams-only leagues, then the national teams' tournaments ([matchOnly]) last. */
+ *  theirs), the teams-only leagues, then the super cups and the national teams' tournaments ([matchOnly]) last. */
 export const ESPN_LEAGUES = [...COMPS.filter((c) => !c.matchOnly), { espn: TEAMS_ONLY }, ...COMPS.filter((c) => c.matchOnly)].flatMap((c) => c.espn)
 /** ESPN league → our competition key. */
 export const LEAGUE_COMP: Record<string, string> = Object.fromEntries(COMPS.flatMap((c) => c.espn.map((l) => [l, c.key])))
@@ -54,7 +55,7 @@ export const YOUTH = /youth league|\bU-?(?:17|19|21|23)\b|primavera|juvenil/i
 
 // --- State -------------------------------------------------------------------
 // A programme that is a live match: a "live" tag or a fixture ("X v Y", "X - Y", "X vs Y", Arabic "X × Y").
-const LIVE = /\blive\b|ᴸᶦᵛᵉ|\ben directo\b|\ben vivo\b|\bdiretta\b|\ben direct\b|مباشر|прямая трансляция/i
+const LIVE = /\blive\b|ᴸᶦᵛᵉ|ᴸᴵⱽᴱ|\ben directo\b|\ben vivo\b|\bdiretta\b|\ben direct\b|مباشر|прямая трансляция/i
 /** What parts two sides for sure: "v", "vs", "x", "×" or "@" (a dash may part anything, "Futebol - Liga Francesa"). */
 const VS = String.raw`v|vs\.?|x|×|@`
 /** A title that reads as a fixture: two sides round a [VS] or a dash. */
@@ -97,7 +98,7 @@ export const couldBeLiveMatch = (title: string, now = new Date()): boolean => {
 export const learnedCompetitions = (title: string, now = new Date()): string[] => (couldBeLiveMatch(title, now) ? namedCompetitions(title) : [])
 
 // --- Sides ---------------------------------------------------------------------
-const SUPERSCRIPT = /[ᴬ-ᶿ⁰-₟²³¹]+/g
+const SUPERSCRIPT = /[ᴬ-ᶿⱽ⁰-₟²³¹]+/g
 const LIVE_PREFIX = /^live\b\s*[:-]?\s*/i
 /** Where a [VS] parts a title's two sides. */
 const SPLIT_VERSUS = new RegExp(String.raw`\s(?:${VS})\s|\s*×\s*`, 'i')

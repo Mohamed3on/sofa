@@ -51,6 +51,10 @@ const TABLE: [string, [string, string] | null, string | null, string[], ReturnTy
   ['UEFA Champions League -- Atlético Madrid vs Bayern', ['atletico madrid', 'bayern munich'], 'atletico madrid|bayern munich', ['ucl'], 'match'],
   ['Bundesliga Clubs - SC Freiburg', null, 'clubs|freiburg', ['bundes'], 'match'],
   ['PREMIER LEAGUE LIVE', null, null, ['pl'], 'live'],
+  // the Supercoppa final, 2026-12-22, missing from Live now
+  ['Live: Supercoppa Italiana — Final: Internazionale v Lazio ᴸᴵⱽᴱ', ['inter milan', 'lazio'], 'inter milan|lazio', ['supercup'], 'live'],
+  ['Supercopa de Italia — Inter - Lazio', ['inter milan', 'lazio'], 'inter milan|lazio', ['supercup'], 'match'],
+  ['Inter vs Lazio - Super Cup', ['inter milan', 'lazio'], 'inter milan|lazio', ['supercup'], 'match'],
 ]
 
 describe('match reading', () => {
