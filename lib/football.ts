@@ -358,13 +358,14 @@ let fixtures: KeptFixtures | null = null
 let fixturesLoading: Promise<void> | null = null
 let lastRun = 0
 let fixturesChanged = 0
-/** Whether the fixtures have been read whole: kept on disk, or a refresh has run (a poll's today alone is not enough). */
+/** Whether the fixtures have been read whole: every board of ours kept on disk (a board added since isn't), or a refresh has run (a poll's today alone is not enough). */
 let whole = false
 
 function keptFixtureDays(): KeptFixtures {
   if (!fixtures) {
     try { fixtures = JSON.parse(readFileSync(fixturesFile(), 'utf8')) as KeptFixtures } catch { fixtures = {} }
-    whole = Object.keys(fixtures!).length > 0
+    const kept = new Set(Object.keys(fixtures!).map((key) => key.split('|')[0]))
+    whole = Object.keys(BOARD_COMP).every((league) => kept.has(league))
   }
   return fixtures!
 }

@@ -59,7 +59,8 @@ export async function channels() {
 }
 
 export async function guide() {
-  const [{ channels, xml }, fb] = await Promise.all([curatedGuide(), football()])
+  const { channels, xml } = await curatedGuide()
+  const fb = await football() // after the guide, which takes seconds: the fixtures as they are now
   const body = buildAppGuide(channels, xml, Date.now(), (title, onNow) => titleMatch(title, onNow, fb), fb)
   return new Response(body, { headers: { 'Content-Type': 'application/gzip' } })
 }

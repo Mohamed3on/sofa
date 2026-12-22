@@ -239,7 +239,9 @@ let upcomingOf: { xml: string; fixtures: number; upcoming: Map<string, Map<strin
 /** [upcomingCompetitions] of the current guide, for withCompetitionGroups; none (groups by name only) if it fails. */
 export async function guideUpcoming(): Promise<Map<string, Map<string, number>>> {
   try {
-    const [{ channels, xml }, fb] = await Promise.all([curatedGuide(), readFootball()])
+    // The guide first: building one takes seconds, and fixtures read meanwhile must be in the football data it is worked out with.
+    const { channels, xml } = await curatedGuide()
+    const fb = await readFootball()
     if (upcomingOf?.xml !== xml || upcomingOf.fixtures !== fixturesVersion()) {
       upcomingOf = { xml, fixtures: fixturesVersion(), upcoming: upcomingCompetitions(channels, xml, Date.now(), fb) }
     }
