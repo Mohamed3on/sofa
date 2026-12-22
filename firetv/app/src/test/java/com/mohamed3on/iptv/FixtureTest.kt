@@ -10,7 +10,9 @@ class FixtureTest {
     @Test
     fun `a live prefix goes, a team starting with live stays`() {
         assertEquals("Liverpool vs Arsenal", fixtureOf("Liverpool vs Arsenal"))
-        assertEquals("Liverpool vs Arsenal", fixtureOf("Live: Liverpool vs Arsenal"))    }
+        assertEquals("Liverpool vs Arsenal", fixtureOf("Live: Liverpool vs Arsenal"))
+        assertEquals("Internazionale v Lazio", fixtureOf("Live: Supercoppa Italiana — Final: Internazionale v Lazio ᴸᴵⱽᴱ"))
+    }
 
     @Test
     fun `just the fixture from a broadcaster's title`() {

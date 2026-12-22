@@ -255,7 +255,7 @@ private fun sameMatchOnce(matches: List<LiveEntry>, crests: Map<String, Crests>)
 
 private val VERSUS = Regex("\\s(v|vs\\.?)\\s", RegexOption.IGNORE_CASE)
 private val LIVE_PREFIX = Regex("^live\\b\\s*[:\\-]?\\s*", RegexOption.IGNORE_CASE)
-private val SUPERSCRIPT = Regex("[\\u1D2C-\\u1DBF\\u2070-\\u209F\\u00B2\\u00B3\\u00B9]+")
+private val SUPERSCRIPT = Regex("[\\u1D2C-\\u1DBF\\u2C7D\\u2070-\\u209F\\u00B2\\u00B3\\u00B9]+")
 
 /** A guide title without the broadcaster's superscript markers ("Eagles @ Commanders ᴸᶦᵛᵉ"). */
 internal fun cleanTitle(title: String): String = title.replace(SUPERSCRIPT, "").trim()
