@@ -2,6 +2,8 @@ import { afterEach, expect, spyOn, test } from 'bun:test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import * as arabp2p from './arabp2p'
+import * as tmdb from './tmdb'
 import { cometStreams, filmCopy, markInfringing, titleCopies, torrentioCandidates, type IptvCopy } from './copies'
 import { flagLanguages, parseRelease } from './release-name'
 import torrentio from './fixtures/torrentio-movie-tt1375666.json'
@@ -128,6 +130,23 @@ test('with a Real-Debrid key: hash and file come from the resolve URL, the key n
     expect(await markInfringing(['2849211F150E966EF7924F43AEC22727A644E10D'])).toBe(true)
     expect((await titleCopies('movie:27207', Promise.resolve([]))).copies.map((x) => (x as { hash: string }).hash)).toEqual(['e31e243b45f18abaa837034d1f7d14d212b4518f'])
   } finally {
+    spy.mockRestore()
+  }
+})
+
+test("a torrent another source lists too keeps ArabP2P's Arabic dubs", async () => {
+  const spy = tmdbThen('tt0000004', async () => Response.json(torrentio))
+  const title = spyOn(tmdb, 'tmdbTitle').mockResolvedValue({ imdb: 'tt0000004', runtime: 7, originalLanguage: 'en' } as tmdb.TmdbTitle)
+  const hash = torrentioCandidates(torrentio.streams).at(-1)!.hash
+  const dub = { src: 'rd' as const, hash, file: 3, name: 'dub', size: 1, seeds: 1, ...parseRelease('1080p'), langs: ['ar', 'arz'] }
+  const extra = spyOn(arabp2p, 'arabp2pCopies').mockResolvedValue({ copies: [dub], pending: false })
+  try {
+    const c = await titleCopies('movie:27208', Promise.resolve([]))
+    expect(c.copies.length).toBeGreaterThan(1)
+    expect(c.copies.filter((x) => x.src === 'rd' && x.hash === hash)).toMatchObject([{ file: 3, langs: ['ar', 'arz'] }])
+  } finally {
+    title.mockRestore()
+    extra.mockRestore()
     spy.mockRestore()
   }
 })

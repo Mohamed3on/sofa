@@ -277,8 +277,9 @@ export async function titleCopies(title: string, iptv: Promise<IptvCopy[]>, wait
     ])
     arabp2pPending = extra.pending
     const now = Date.now()
-    const known = new Set(copies.map((c) => c.hash))
-    return [...copies, ...extra.copies.filter((c) => !known.has(c.hash))]
+    // A torrent both list is ArabP2P's: it knows the file's Arabic dubs, which the others (Comet) leave out.
+    const dubbed = new Set(extra.copies.map((c) => c.hash))
+    return [...copies.filter((c) => !dubbed.has(c.hash)), ...extra.copies]
       // Real-Debrid's refusal only rules a copy out when it is the one service: TorBox serves those (Finding Nemo's 4K Arabic dub).
       .filter((c) => process.env.TORBOX_TOKEN || !(now - (refused[c.hash] ?? 0) < INFRINGING_MS))
       // A full disc ("COMPLETE.BLURAY", BDMV, ISO) is a folder of disc files, not one video the stick can stream.
