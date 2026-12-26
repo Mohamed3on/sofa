@@ -39,6 +39,9 @@ class LiveBoard(private val sync: LiveSync, private val lineup: Lineup, private 
     val today: StateFlow<List<LiveEntry>?> = _today
 
     private val lock = Mutex()
+    /** [source] in the owner's order as of the lineup's [version], with its event-only families; kept between visits. */
+    private class Arranged(val source: Feed, val version: Int, val feed: Feed, val events: Map<String, List<String>>)
+    private var arranged: Arranged? = null
     /** What [live] was worked out from. */
     private var from: List<Any?>? = null
 
@@ -51,19 +54,12 @@ class LiveBoard(private val sync: LiveSync, private val lineup: Lineup, private 
 
     /** Keeps [feed] current while live TV is on screen. */
     suspend fun run(): Unit = withContext(Dispatchers.Default) {
-        var source: Feed? = null
-        var version = 0
-        var arranged: Feed? = null
-        var events = emptyMap<String, List<String>>()
         combine(sync.state, lineup.version, sync.guide, minutes()) { state, v, _, now -> Triple(state, v, now) }.conflate().collect { (state, v, now) ->
             val feed = (state as? FeedState.Ready)?.feed ?: return@collect
-            if (feed !== source || v != version) {
-                arranged = lineup.applyTo(feed)
-                events = eventOnlyFamilies(feed)
-                source = feed
-                version = v
-            }
-            _feed.value = arranged!!.copy(hidden = idleEvents(events, sync.guide.value, now)).also(Feed::warm)
+            val same = arranged?.takeIf { it.source === feed && it.version == v }
+            val a = same ?: Arranged(feed, v, lineup.applyTo(feed), eventOnlyFamilies(feed)).also { arranged = it }
+            val hidden = idleEvents(a.events, sync.guide.value, now)
+            if (same == null || hidden != _feed.value?.hidden) _feed.value = a.feed.copy(hidden = hidden).also(Feed::warm)
         }
     }
 

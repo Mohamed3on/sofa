@@ -45,7 +45,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,10 +84,7 @@ import com.mohamed3on.iptv.data.displayName
 import com.mohamed3on.iptv.data.NowNext
 import com.mohamed3on.iptv.data.shownTitle
 import com.mohamed3on.iptv.data.groupName
-import com.mohamed3on.iptv.data.isEventOnly
-import com.mohamed3on.iptv.data.LiveNow
 import com.mohamed3on.iptv.data.ZapContext
-import com.mohamed3on.iptv.data.liveNow
 import com.mohamed3on.iptv.data.RouteKind
 import com.mohamed3on.iptv.graph
 import com.mohamed3on.iptv.player.AudioState
