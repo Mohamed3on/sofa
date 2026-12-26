@@ -107,13 +107,14 @@ class GuideDb private constructor(private val db: SQLiteDatabase) : Closeable {
     fun nowNextFor(tvgIds: Collection<String>, nowSec: Long): Map<String, NowNext> {
         val ids = tvgIds.distinct()
         val rows = HashMap<String, MutableList<Programme>>(ids.size * 2)
-        // Chunked under SQLite's 999-variable limit; the first two rows per channel from now on.
+        // Chunked under SQLite's 999-variable limit; the first two rows per channel from now on, each looked up in the
+        // index: ranking every row (ROW_NUMBER) read the whole two-week guide for them, 12x slower.
         for (chunk in ids.chunked(500)) {
             db.rawQuery(
-                """SELECT tvg_id, start, stop, title, descr, synthetic, "match" FROM (
-                     SELECT *, ROW_NUMBER() OVER (PARTITION BY tvg_id ORDER BY start) AS n FROM programmes
-                     WHERE tvg_id IN (${chunk.joinToString(",") { "?" }}) AND stop > ?
-                   ) WHERE n <= 2 ORDER BY tvg_id, start""",
+                """WITH ids(id) AS (VALUES ${chunk.joinToString(",") { "(?)" }})
+                   SELECT tvg_id, start, stop, title, descr, synthetic, "match" FROM ids CROSS JOIN programmes p ON p.rowid IN (
+                     SELECT rowid FROM programmes WHERE tvg_id = ids.id AND stop > ? ORDER BY start LIMIT 2
+                   ) ORDER BY tvg_id, start""",
                 (chunk + nowSec.toString()).toTypedArray(),
             ).use { c ->
                 while (c.moveToNext()) rows.getOrPut(c.getString(0)) { ArrayList(2) } += c.programme(1)

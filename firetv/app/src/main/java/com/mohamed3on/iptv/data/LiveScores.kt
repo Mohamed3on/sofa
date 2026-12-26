@@ -34,17 +34,18 @@ class LiveScores(private val server: SofaServer) {
     private val _scores = MutableStateFlow<Map<String, MatchState>>(emptyMap())
     val scores: StateFlow<Map<String, MatchState>> = _scores.asStateFlow()
 
-    /** Asks the box now and every 30 s after, until cancelled; a failed ask keeps the last scores. */
+    /** Asks the box once; a failed ask (false) keeps the last scores. */
+    suspend fun ask(): Boolean = withContext(Dispatchers.IO) { server.get("matches") { json.decodeFromString<Map<String, MatchState>>(it.string()) } }
+        .onSuccess { _scores.value = it }.isSuccess
+
+    /** Asks the box now and every 30 s after, until cancelled; sooner after a failed ask, as on a wake the network comes back after the app. */
     suspend fun poll(): Nothing {
-        while (true) {
-            withContext(Dispatchers.IO) { server.get("matches") { json.decodeFromString<Map<String, MatchState>>(it.string()) } }
-                .onSuccess { _scores.value = it }
-            delay(POLL_MS)
-        }
+        while (true) delay(if (ask()) POLL_MS else RETRY_MS)
     }
 
     private companion object {
         const val POLL_MS = 30_000L
+        const val RETRY_MS = 3_000L
         val json = Json { ignoreUnknownKeys = true }
     }
 }

@@ -86,11 +86,9 @@ import com.mohamed3on.iptv.ui.theme.KeyCap
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.withTimeoutOrNull
-import com.mohamed3on.iptv.data.liveNow
 import com.mohamed3on.iptv.data.resolve
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
@@ -190,6 +188,9 @@ class MainActivity : ComponentActivity() {
                 }
                 // The favourites, places and the rest changed on the owner's other device since (StateSync).
                 graph.scope.launch { graph.prefs.sync() }
+                // Not while Live now comes up from what is cached: a new guide is 20 MB to unpack and read again.
+                sync.loadCached()
+                if (sync.state.value is FeedState.Ready) withTimeoutOrNull(REFRESH_WAIT_MS) { session.filterNotNull().first().state.first { it.phase == Phase.Playing } }
                 sync.refresh(30.minutes, 1.hours)
                 while (true) {
                     delay(1.minutes)
@@ -197,9 +198,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { graph.board.run() } }
         // The last channel starts tuning here, before the first frame is drawn, from the cached feed (R9, R25).
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                graph.board.reopen()
                 val player = pool.acquire()
                 player.exo.setVideoSurfaceView(surface)
                 val s = StreamSession(player, graph.route, this, SystemClock::elapsedRealtime)
@@ -231,7 +234,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 launch {
-                    val feed = graph.lineup.applyTo(sync.state.filterIsInstance<FeedState.Ready>().first().feed)
+                    val feed = graph.board.feed.filterNotNull().first()
                     startChannel(feed)?.let { s.zap(it, feed) }
                 }
                 // Back from another app (a trailer in SmartTube, Home and back): the screen comes back as a launch would
@@ -288,9 +291,8 @@ class MainActivity : ComponentActivity() {
      * opens the list on it). With no match on, the last channel; with none, the first of the list's start group (U9).
      */
     private suspend fun startChannel(feed: Feed): Channel? {
-        val guide = withTimeoutOrNull(GUIDE_WAIT_MS) { graph.sync.guide.filterNotNull().first() }
-        val live = feed.liveNow(guide, graph.scores.scores.value)
-        return live?.startOn(graph.history.last?.let(feed::resolve))
+        // A wake starts on the Live now it was left with, at once; the open list then brings it up to date.
+        return (graph.board.live.value ?: graph.board.update())?.startOn(graph.history.last?.let(feed::resolve))
             ?: when (val action = feed.startAction(graph.history.last)) {
                 is StartAction.Play -> action.channel
                 is StartAction.OpenList -> feed.channelsIn(action.group).firstOrNull()
@@ -346,8 +348,8 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val TAG = "IptvPlayer"
-        /** How long launch waits for the cached guide (Live now) before starting without it. */
-        const val GUIDE_WAIT_MS = 2_000L
+        /** The longest a refresh waits for the first channel to play. */
+        const val REFRESH_WAIT_MS = 8_000L
     }
 }
 
@@ -369,10 +371,8 @@ private fun Root(
         FeedState.Loading -> Loading()
         is FeedState.Failed -> SyncFailed(state.error, onRetry)
         is FeedState.Ready -> Box(Modifier.fillMaxSize()) {
-            val lineup = LocalContext.current.graph.lineup
-            val arranged by lineup.version.collectAsState()
-            val feed = remember(state.feed, arranged) { lineup.applyTo(state.feed) }
-            PlayerScreen(feed, session, audio, surface, aspect, tiles, live, health)
+            val feed by LocalContext.current.graph.board.feed.collectAsState()
+            PlayerScreen(feed ?: return@Box Loading(), session, audio, surface, aspect, tiles, live, health)
             // Fades in over the picture and out again, as the problem card does.
             AnimatedContent(
                 targetState = idle?.takeIf { it != Idle.Watching },

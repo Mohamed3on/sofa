@@ -112,6 +112,10 @@ import com.mohamed3on.iptv.ui.theme.slideFade
 import com.mohamed3on.iptv.ui.theme.staggered
 import com.mohamed3on.iptv.ui.theme.PanelRow
 import com.mohamed3on.iptv.ui.theme.pressable
+import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -428,18 +432,13 @@ fun ChannelOverlay(
     // Kept between openings and across a new guide or channel list, until the next one is worked out: the list reopens
     // on the last one at once (Left lands on Live now), and the rows never empty under focus. Emptied, focus was lost
     // for good: the guide downloaded just after launch swapped in while the list stood open on Live now.
-    var live by remember { mutableStateOf<LiveNow?>(null) }
+    val board = LocalContext.current.graph.board
+    val live by board.live.collectAsState()
     // Today's matches, worked out with Live now's, so its rows are ready before focus reaches it: worked out only once
     // Today showed, its column stood empty while a cold first run (the day's guide rows, grouped and ranked) went by.
-    var today by remember { mutableStateOf<List<LiveEntry>?>(null) }
-    LaunchedEffect(feed, guide, open) {
-        if (!open) return@LaunchedEffect
-        snapshotFlow { clock.value }.collectLatest { now ->
-            // A guide swapped mid-read (null) keeps what is shown.
-            live = feed.liveNow(guide, scores.value, now) ?: return@collectLatest
-            today = feed.todayMatches(guide, scores.value, now, dayEnd(now)) ?: return@collectLatest
-        }
-    }
+    val today by board.today.collectAsState()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(open, lifecycle) { if (open) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { board.follow() } }
 
     var shown by remember(opens) {
         mutableStateOf(
@@ -564,7 +563,8 @@ fun ChannelOverlay(
         nowNextState.value = nowNextState.value + fresh
     }
     LaunchedEffect(tvgIds, guide) { snapshotFlow { clock.value }.collectLatest { loadNowNext(tvgIds, it) } }
-    LaunchedEffect(allTvgIds, guide) {
+    LaunchedEffect(allTvgIds, guide, open) {
+        if (!open) return@LaunchedEffect
         delay(400) // the shown group's own query first
         snapshotFlow { clock.value }.collectLatest { loadNowNext(allTvgIds, it) }
     }

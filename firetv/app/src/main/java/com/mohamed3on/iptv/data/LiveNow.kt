@@ -295,8 +295,11 @@ private val NOT_TEAM = setOf(
 /** A match title's team words: its fixture's two sides where it names them, else every word but [NOT_TEAM]'s. */
 private fun fixtureWords(title: String): Set<String> = sidesOf(fixtureOf(title))?.let { (home, away) -> home + away } ?: teamWords(title)
 private val WORD = Regex("\\p{L}{4,}")
-private fun teamWords(title: String): Set<String> =
+/** Worked out once a title: Live now asks for every event slot's each time it is worked out. */
+private val teamWordsOf = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
+private fun teamWords(title: String): Set<String> = teamWordsOf.getOrPut(title) {
     WORD.findAll(searchNorm(title))
         .map { it.value }.filterNot { it in NOT_TEAM }.toSet()
+}
 
 private fun Feed.bestOf(channel: Channel) = familyMembers(channel.family).firstOrNull() ?: channel

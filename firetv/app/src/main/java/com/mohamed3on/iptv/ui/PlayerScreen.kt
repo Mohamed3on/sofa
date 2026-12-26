@@ -133,6 +133,7 @@ import com.mohamed3on.iptv.ui.theme.pressable
 import com.mohamed3on.iptv.ui.theme.SlidePanel
 import com.mohamed3on.iptv.ui.theme.CornerNotice
 import com.mohamed3on.iptv.ui.theme.ProblemCard
+import com.mohamed3on.iptv.data.minutes
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -234,13 +235,9 @@ private fun PlayerChrome(
     val state by session.state.collectAsState()
     val guide by graph.sync.guide.collectAsState()
     val clock = rememberMinuteClock()
-    // Event-only feeds ("TNT Sports (event)") sit out of their groups while the guide has nothing on them, the one playing
-    // excepted; they come back when something is on. Read each minute, a new feed only when the set changes.
-    val events = remember(arranged) { eventOnlyFamilies(arranged) }
-    val idle by remember(arranged, guide) {
-        derivedStateOf(structuralEqualityPolicy()) { idleEvents(events, guide, clock.value, state.requested?.family) }
-    }
-    val feed = remember(arranged, idle) { if (idle.isEmpty()) arranged else arranged.copy(hidden = idle) }
+    // Event-only feeds ("TNT Sports (event)") sit out of their groups while the guide has nothing on them, the one playing excepted.
+    val playingHidden = state.requested?.family?.takeIf { it in arranged.hidden }
+    val feed = remember(arranged, playingHidden) { if (playingHidden == null) arranged else arranged.copy(hidden = arranged.hidden - playingHidden) }
     var layer by remember { mutableStateOf(Layer.None) }
     // What Up/Down walk: a Live now tune carries its list; a tune from a group, the group.
     var zapContext by remember { mutableStateOf<ZapContext>(ZapContext.Group) }
@@ -308,15 +305,17 @@ private fun PlayerChrome(
         layer = Layer.ChannelList
     }
 
-    suspend fun currentLiveNow(): LiveNow? = feed.liveNow(guide, graph.scores.scores.value)
-
     // Launch starts on a Live now match when one is on (MainActivity's startChannel): the list opens on its row there.
+    // Keys wait for it: a Down before the list was up used to zap the player under it, and the list then never opened.
+    var launching by remember(session) { mutableStateOf(true) }
     LaunchedEffect(session) {
         val first = session.state.mapNotNull { it.requested }.first()
-        val live = currentLiveNow()
-        if (live?.matchOf(first) == null || session.state.value.requested != first) return@LaunchedEffect
-        zapContext = live.contextFor(first)
-        if (!movies && layer == Layer.None) openList(groups = false)
+        val live = graph.board.live.value ?: graph.board.update()
+        if (live?.matchOf(first) != null) {
+            zapContext = live.contextFor(first)
+            if (!movies) openList(groups = false)
+        }
+        launching = false
     }
 
     fun perform(action: KeyAction) {
@@ -339,7 +338,7 @@ private fun PlayerChrome(
             // One press at a time, so a quick second press steps from where the first landed.
             is KeyAction.LiveStep -> scope.launch {
                 zapLock.withLock {
-                    val live = currentLiveNow() ?: return@launch
+                    val live = graph.board.update() ?: return@launch
                     val from = session.state.value.requested
                     val zap = live.zap(from, action.match, action.down, action.orElse)
                     zap.note?.let { note = from?.identity to it }
@@ -426,7 +425,7 @@ private fun PlayerChrome(
                     if (key == RemoteKey.Back && event.type == KeyEventType.KeyDown) movies = false
                     return@onKeyEvent key == RemoteKey.Back
                 }
-                if ((layer == Layer.ChannelList || layer == Layer.Recent) && !layerFocused && key != RemoteKey.Back) return@onKeyEvent true
+                if ((launching || ((layer == Layer.ChannelList || layer == Layer.Recent) && !layerFocused)) && key != RemoteKey.Back) return@onKeyEvent true
                 val action = keyAction(key, PlayerKeys(state.requested, layer, zapContext, multiView, info), feed)
                 if (key == RemoteKey.Ok && layer == Layer.None && !multiView && state.requested != null) {
                     if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount > 0) okHeld = true
@@ -866,10 +865,10 @@ internal fun clockTime(epochSec: Long) = timeFormat.format(Instant.ofEpochSecond
 
 /** Epoch seconds, ticking on each minute: the one clock behind every progress line. */
 @Composable
-private fun rememberMinuteClock(): State<Long> = produceState(System.currentTimeMillis() / 1000) {
-    while (true) {
-        delay(60_000 - System.currentTimeMillis() % 60_000)
-        value = System.currentTimeMillis() / 1000
+private fun rememberMinuteClock(): State<Long> {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    return produceState(System.currentTimeMillis() / 1000, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { minutes().collect { value = it } }
     }
 }
 
@@ -1000,17 +999,3 @@ private fun HealthCorner(health: Health?, modifier: Modifier) = CornerNotice(hea
 }
 
 private val HEALTH_DOT = 10.dp
-
-/** Each family whose every feed is event-only, with the guide ids its feeds carry. */
-private fun eventOnlyFamilies(feed: Feed): Map<String, List<String>> =
-    feed.channels.groupBy { it.family }
-        .filterValues { feeds -> feeds.all(::isEventOnly) }
-        .mapValues { (_, feeds) -> feeds.map { it.tvgId }.filter(String::isNotEmpty).distinct() }
-
-/** The event-only families with nothing on in the guide at [nowSec], never [playing]; none while there is no guide. */
-private fun idleEvents(events: Map<String, List<String>>, guide: GuideDb?, nowSec: Long, playing: String?): Set<String> {
-    if (events.isEmpty() || guide == null) return emptySet()
-    // The guide can be swapped (and the old file closed) mid-read after a download.
-    val on = runCatching { guide.nowNextFor(events.values.flatten(), nowSec) }.getOrNull() ?: return emptySet()
-    return events.filter { (family, ids) -> family != playing && ids.none { on[it]?.now?.let { p -> !p.synthetic } == true } }.keys
-}

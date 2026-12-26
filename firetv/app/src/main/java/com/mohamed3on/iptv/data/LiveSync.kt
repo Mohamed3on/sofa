@@ -1,6 +1,7 @@
 package com.mohamed3on.iptv.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -29,6 +30,7 @@ class LiveSync(
     private val guideFile = File(dir, "guide.db")
     private val channelsLock = Mutex()
     private val guideLock = Mutex()
+    private val cacheLock = Mutex()
 
     private val _state = MutableStateFlow<FeedState>(FeedState.Loading)
     val state: StateFlow<FeedState> = _state
@@ -40,13 +42,14 @@ class LiveSync(
     /** The TorBox token from the feed, for [TorBox]; null until a feed is loaded or when the server has none. */
     val torboxToken: String? get() = (_state.value as? FeedState.Ready)?.feed?.torbox
 
-    /** Loads whatever is cached, without touching the network. */
-    suspend fun loadCached() = withContext(Dispatchers.IO) {
-        if (_state.value !is FeedState.Ready) {
-            runCatching { parseFeed(feedFile.readText()) }.onSuccess { _state.value = FeedState.Ready(it) }
-        }
-        if (_guide.value == null && guideFile.exists()) {
-            runCatching { GuideDb.open(guideFile) }.onSuccess { _guide.value = it }
+    /** Loads whatever is cached, without touching the network. The guide shows first: with the channels in, Live now is worked out. */
+    suspend fun loadCached() = cacheLock.withLock {
+        withContext(Dispatchers.IO) {
+            val feed = async { if (_state.value is FeedState.Ready) null else runCatching { parseFeed(feedFile.readText()) }.getOrNull() }
+            if (_guide.value == null && guideFile.exists()) {
+                runCatching { GuideDb.open(guideFile) }.onSuccess { _guide.value = it }
+            }
+            feed.await()?.let { _state.value = FeedState.Ready(it) }
         }
     }
 

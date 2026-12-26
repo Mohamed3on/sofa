@@ -287,6 +287,8 @@ export function buildAppGuide(channels: Channel[], xmltv: string, now = Date.now
   })()
   db.run('CREATE INDEX programmes_channel ON programmes (tvg_id, start)')
   db.run('CREATE INDEX programmes_start ON programmes (start)')
+  // The ~900 of 70,000 rows that name a 🏆 match: without it the app reads the whole 20 MB file for them each time it opens the guide.
+  db.run('CREATE INDEX programmes_comp ON programmes (start, title, comp) WHERE comp IS NOT NULL')
   const file = db.serialize()
   db.close()
   return Bun.gzipSync(file)

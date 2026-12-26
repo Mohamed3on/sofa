@@ -73,6 +73,14 @@ data class Feed(
     private val byId by lazy { channels.groupBy { it.id } }
     private val byFamily by lazy { channels.groupBy { it.family } }
 
+    /** Groups the channels each way the screen asks for them, so its first frame doesn't. */
+    fun warm() {
+        groups.firstOrNull()?.let(::channelsIn)
+        byIdentity
+        byId
+        byFamily
+    }
+
     /**
      * The rows of [group] as the app shows them, in server order (display, zap and banner order):
      * one per channel family, on the family's top-ranked feed in the group, where the family first

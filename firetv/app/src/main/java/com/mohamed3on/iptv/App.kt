@@ -7,6 +7,7 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import com.mohamed3on.iptv.data.LiveBoard
 import com.mohamed3on.iptv.data.LiveScores
 import com.mohamed3on.iptv.data.LiveSync
 import com.mohamed3on.iptv.data.SofaServer
@@ -60,8 +61,8 @@ class App : Application(), SingletonImageLoader.Factory {
         if (getProcessName() != packageName) return // Unmute's own process needs none of this
         graph = AppGraph(this)
         graph.scope.launch {
-            graph.sync.loadCached()
-            graph.sync.refresh(Duration.ZERO, Duration.ZERO) // launch refresh; playback never waits on it (R25)
+            launch { graph.scores.ask() } // beside the cached channels and guide, so Live now opens in its live order
+            graph.sync.loadCached() // MainActivity refreshes them once a channel plays
             // The movie library is read once the first tune has had the stick to itself, so Movies opens at once.
             delay(5.seconds)
             launch { graph.trakt.flush() } // plays finished while the box was out of reach
@@ -133,6 +134,8 @@ class AppGraph(context: Context) {
     val sync = LiveSync(server, context.filesDir, prefs)
     /** Today's football scores, polled while live TV is on screen. */
     val scores = LiveScores(server)
+    /** The channels as arranged, Live now and Today. */
+    val board = LiveBoard(sync, lineup, scores)
     /** Films and shows: the library, history, title pages, copies, subtitles, marks and the watchlist. */
     val titles = TitlesClient(server, context.filesDir, prefs, onEpisodes = migration::adoptEpisodes)
     /** What the TV, stick and soundbar can show and play; built off the launch path. */

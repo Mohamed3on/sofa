@@ -230,7 +230,8 @@ const ABROAD_ONLY: Record<number, RegExp> = {
   1680: /sport/i, 1214: /sport/i, 1848: /sport/i, 2348: /sport|fotboll/i, 2146: /sport|fotboll/i, 48: /sport|fotboll/i, 72: /sport|fotboll/i,
   622: /sport|tv3 max/i, 2145: /sport|tv3 max/i, 2338: /sport|tv3 max/i, 49: /sport/i, 2144: /sport/i, 2337: /sport/i, 1461: /sport/i,
   26: /oneplay sport/i, 1809: /porto canal/i, 68: /^FR: CANAL\+ (HD|4K)$/i,
-  492: /premier league|tudn|bein|fox sports? [12]\b|fox soccer|eleven|espn (usa|hd|2)|fubo|gol tv|cbs sports|nbc sports network/i,
+  // not NBC Sports Network: the provider's feed is Chicago's CHSN (2026-12-26: ice fishing, while its guide and the US site had Spurs v Bournemouth)
+  492: /premier league|tudn|bein|fox sports? [12]\b|fox soccer|eleven|espn (usa|hd|2)|fubo|gol tv|cbs sports/i,
 }
 // Abroad channels for other sports, film or news; Ligue 1+ abroad is the in-region channel again.
 const ABROAD_NOT = /golf|motor|moto|\bf1\b|formula|\bnba\b|\bnfl\b|\bmlb\b|tennis|cricket|racing|equidia|virtual|fight|kombat|boxing|\bwwe\b|toro|film|series|cinema|news|haber|extreme|olympic|padel|vinter|euro ?sport 360|multi ?sports|ligue ?1 ?\+/i
