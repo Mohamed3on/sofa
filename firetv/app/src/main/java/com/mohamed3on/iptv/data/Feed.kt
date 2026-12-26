@@ -66,12 +66,20 @@ data class Feed(
     val compLogos: Map<String, String> = emptyMap(),
     /** Families whose rows sit out of their groups for now (Favourites keeps them; Search and zap context don't use groups). */
     @kotlinx.serialization.Transient val hidden: Set<String> = emptySet(),
+    /** Only the channels with matches ([matchChannels]), shown at launch while the whole feed is read. */
+    @kotlinx.serialization.Transient val partial: Boolean = false,
 ) {
     private val byGroup by lazy { channels.groupBy { it.group } }
     @kotlinx.serialization.Transient private val rowsByGroup = java.util.concurrent.ConcurrentHashMap<String, List<Channel>>()
     private val byIdentity by lazy { channels.associateBy { it.identity } }
     private val byId by lazy { channels.groupBy { it.id } }
     private val byFamily by lazy { channels.groupBy { it.family } }
+
+    /** This feed cut to what Live now and Today are worked out from, on any day of a guide whose matches air on [tvgIds]. */
+    fun matchChannels(tvgIds: Set<String>): Feed {
+        val families = channels.filter { it.fixture || it.kickoff != null || it.tvgId in tvgIds }.mapTo(HashSet()) { it.family }
+        return copy(channels = channels.filter { it.family in families }, partial = true)
+    }
 
     /** Groups the channels each way the screen asks for them, so its first frame doesn't. */
     fun warm() {
@@ -116,6 +124,8 @@ private val EVENT_ONLY = Regex("""\(\s*(?:live[- ]?)?events?(?:\s+only)?\s*\)|\(
 fun isEventOnly(channel: Channel) = !channel.slot && EVENT_ONLY.containsMatchIn(channel.name)
 
 private val json = Json { ignoreUnknownKeys = true }
+
+fun feedText(feed: Feed): String = json.encodeToString(Feed.serializer(), feed)
 
 /** Parses and validates a channel feed; throws on anything that is not a feed with at least one channel. */
 fun parseFeed(text: String): Feed {

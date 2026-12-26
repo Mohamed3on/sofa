@@ -1,0 +1,4 @@
+# All of the app's own code, compiled at install: the recorded profile (generated/baselineProfiles) only knows the screens
+# of the day it was recorded, and Live now, written since, ran interpreted on every launch.
+HSPLcom/mohamed3on/iptv/**;->**(**)**
+Lcom/mohamed3on/iptv/**;

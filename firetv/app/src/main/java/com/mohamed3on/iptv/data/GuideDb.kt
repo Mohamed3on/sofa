@@ -127,6 +127,10 @@ class GuideDb private constructor(private val db: SQLiteDatabase) : Closeable {
     fun airingMatches(nowSec: Long): List<Airing> =
         airings("comp IS NOT NULL AND start <= ? AND stop > ?", nowSec.toString(), nowSec.toString())
 
+    /** Every channel a 🏆 match airs on, on any day of the guide. */
+    fun matchChannels(): Set<String> = db.rawQuery("SELECT DISTINCT tvg_id FROM programmes WHERE comp IS NOT NULL", null)
+        .use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+
     /** Matches of a 🏆 competition on at [nowSec] or starting before [untilSec]: Today's, as [airingMatches] is Live now's. */
     fun dayMatches(nowSec: Long, untilSec: Long): List<Airing> =
         airings("comp IS NOT NULL AND stop > ? AND start < ?", nowSec.toString(), untilSec.toString())

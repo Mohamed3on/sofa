@@ -10,7 +10,9 @@ import com.mohamed3on.iptv.data.ProviderRoute
 import com.mohamed3on.iptv.data.LiveEntry
 import com.mohamed3on.iptv.data.LiveNow
 import com.mohamed3on.iptv.data.ZapContext
+import com.mohamed3on.iptv.data.feedText
 import com.mohamed3on.iptv.data.liveNow
+import com.mohamed3on.iptv.data.parseFeed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -34,6 +36,20 @@ class LiveNowTest {
         assertEquals(listOf(listOf(1, 2, 3)), live.matches.map { m -> listOf(m.tune.id) + m.alsoOn.map { it.id } })
         // The club's channel and another match's channel stay event slots of their own.
         assertEquals(listOf(4, 5), live.slots.map { it.tune.id })
+    }
+
+    @Test fun aLaunchsFewerChannelsGiveTheSameLiveNow() {
+        val bein = ch(1, "beIN Sports 1", tvgId = "b1")
+        val spare = ch(2, "beIN Sports 1 HD", "beIN").copy(family = "f1", rank = 1) // no guide of its own
+        val ppv20 = ch(3, "Live | Atletico Madrid - Barcelona | LALIGA | DE: DAZN PPV 20", ppv, slot = true)
+        val news = ch(4, "Sky News", "News", "news")
+        val feed = Feed(listOf(laliga, ppv), ProviderRoute("http://p", "http://v", "u", "p"), listOf(news, bein, spare, ppv20))
+        val title = "Atletico Madrid vs Barcelona"
+        val on = listOf(Airing("b1", title.lowercase(), Programme(0, 7200, title, "", false, true), laliga))
+        val cut = parseFeed(feedText(feed.matchChannels(setOf("b1"))))
+
+        assertEquals(listOf(1, 2, 3), cut.channels.map { it.id })
+        assertEquals(feed.liveNow(on), cut.liveNow(on))
     }
 
     @Test fun matchesGoByKickOffAndChannelsByQualityThenLanguage() {

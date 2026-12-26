@@ -23,7 +23,7 @@ import kotlin.concurrent.thread
  * stream mirrors its mute: then this unmutes the bar (a Sonos over the network, else as the remote's Mute does), once the bar has settled. A Beam sent
  * Mute right behind the volume step unmutes, then mutes again as it finishes the step (CEC 7A:14 then 7A:94).
  * It runs in its own small process from boot, so it works over SmartTube and the launcher too, not only over Sofa.
- * Every volume or mute change also shows the [VolumeHud].
+ * Every volume or mute change also shows the [VolumeHud], and the screen coming on readies the app ([Warm]).
  */
 class Unmute : Service() {
     private val audio by lazy { getSystemService(AudioManager::class.java) }
@@ -64,16 +64,22 @@ class Unmute : Service() {
         }
     }
 
+    private val screenOn = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = sendBroadcast(Intent(this@Unmute, Warm::class.java))
+    }
+
     override fun onCreate() {
         super.onCreate()
         heard = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
         val filter = IntentFilter("android.media.VOLUME_CHANGED_ACTION").apply { addAction(MUTE_CHANGED) }
         ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        registerReceiver(screenOn, IntentFilter(Intent.ACTION_SCREEN_ON))
         thread { Sonos.find(this) }
     }
 
     override fun onDestroy() {
         unregisterReceiver(receiver)
+        unregisterReceiver(screenOn)
         hud.remove()
         main.removeCallbacks(toggle)
         super.onDestroy()

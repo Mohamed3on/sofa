@@ -27,6 +27,8 @@ class LiveSync(
 ) {
     private val files = BoxFiles(server, store, now)
     private val feedFile = File(dir, "feed.json")
+    /** The feed's channels with matches in the guide: a fifth of it, read first so a launch opens on Live now at once. */
+    private val matchesFile = File(dir, "feed-matches.json")
     private val guideFile = File(dir, "guide.db")
     private val channelsLock = Mutex()
     private val guideLock = Mutex()
@@ -42,14 +44,31 @@ class LiveSync(
     /** The TorBox token from the feed, for [TorBox]; null until a feed is loaded or when the server has none. */
     val torboxToken: String? get() = (_state.value as? FeedState.Ready)?.feed?.torbox
 
-    /** Loads whatever is cached, without touching the network. The guide shows first: with the channels in, Live now is worked out. */
+    /**
+     * Loads whatever is cached, without touching the network. The guide shows first, since Live now is worked out once
+     * channels are in; then the channels with matches; then all of them.
+     */
     suspend fun loadCached() = cacheLock.withLock {
         withContext(Dispatchers.IO) {
-            val feed = async { if (_state.value is FeedState.Ready) null else runCatching { parseFeed(feedFile.readText()) }.getOrNull() }
+            val loaded = (_state.value as? FeedState.Ready)?.feed?.partial == false
+            fun read(file: File) = if (loaded) null else runCatching { parseFeed(file.readText()) }.getOrNull()
+            val matches = async { read(matchesFile) }
             if (_guide.value == null && guideFile.exists()) {
                 runCatching { GuideDb.open(guideFile) }.onSuccess { _guide.value = it }
             }
-            feed.await()?.let { _state.value = FeedState.Ready(it) }
+            matches.await()?.let { _state.value = FeedState.Ready(it.copy(partial = true)) }
+            read(feedFile)?.let { _state.value = FeedState.Ready(it) }
+            if (!matchesFile.exists()) saveMatches()
+        }
+    }
+
+    /** Keeps [matchesFile] in step with a new feed or guide. */
+    @Synchronized private fun saveMatches() {
+        val feed = (_state.value as? FeedState.Ready)?.feed?.takeIf { !it.partial } ?: return
+        runCatching {
+            val tmp = File(dir, "feed-matches.json.tmp")
+            tmp.writeText(feedText(feed.matchChannels(_guide.value!!.matchChannels())))
+            tmp.renameTo(matchesFile)
         }
     }
 
@@ -72,6 +91,7 @@ class LiveSync(
                 val feed = parseFeed(tmp.readText())
                 keep(tmp)
                 _state.value = FeedState.Ready(feed)
+                saveMatches()
             }.also { if (it != null && _state.value !is FeedState.Ready) _state.value = FeedState.Failed(it) }
         }
     }
@@ -91,6 +111,7 @@ class LiveSync(
                 val old = _guide.value
                 _guide.value = GuideDb.open(guideFile)
                 old?.close()
+                saveMatches()
             }
         }
     }

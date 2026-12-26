@@ -234,8 +234,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 launch {
-                    val feed = graph.board.feed.filterNotNull().first()
-                    startChannel(feed)?.let { s.zap(it, feed) }
+                    startChannel()?.let { s.zap(it, graph.board.feed.value!!) }
                 }
                 // Back from another app (a trailer in SmartTube, Home and back): the screen comes back as a launch would
                 // reopen it, since the player's chrome (Movies & Shows with it) is rebuilt with the new session.
@@ -290,13 +289,15 @@ class MainActivity : ComponentActivity() {
      * Live now first: the last channel when it shows a match on now, else Live now's top match (the player then
      * opens the list on it). With no match on, the last channel; with none, the first of the list's start group (U9).
      */
-    private suspend fun startChannel(feed: Feed): Channel? {
+    private suspend fun startChannel(): Channel? {
+        val matches = graph.board.feed.filterNotNull().first()
         // A wake starts on the Live now it was left with, at once; the open list then brings it up to date.
-        return (graph.board.live.value ?: graph.board.update())?.startOn(graph.history.last?.let(feed::resolve))
-            ?: when (val action = feed.startAction(graph.history.last)) {
-                is StartAction.Play -> action.channel
-                is StartAction.OpenList -> feed.channelsIn(action.group).firstOrNull()
-            }
+        (graph.board.live.value ?: graph.board.update())?.startOn(graph.history.last?.let(matches::resolve))?.let { return it }
+        val feed = graph.board.feed.filterNotNull().first { !it.partial }
+        return when (val action = feed.startAction(graph.history.last)) {
+            is StartAction.Play -> action.channel
+            is StartAction.OpenList -> feed.channelsIn(action.group).firstOrNull()
+        }
     }
 
     // Every key resets the idle stop (R24). While it asks, any key answers and goes no further;

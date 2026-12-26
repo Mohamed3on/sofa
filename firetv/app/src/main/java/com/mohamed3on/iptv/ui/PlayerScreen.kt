@@ -447,7 +447,7 @@ private fun PlayerChrome(
 
         val audioSelected = audio?.state?.collectAsState()?.value?.selected
         val route by graph.route.effective.collectAsState()
-        val bannerUp = (banner || info) && layer == Layer.None && state.requested != null && !multiView
+        val bannerUp = (banner || info) && layer == Layer.None && state.requested != null && !multiView && !launching
         AnimatedVisibility(
             visible = bannerUp,
             enter = EnterTransition.None,
